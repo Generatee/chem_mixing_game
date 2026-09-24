@@ -1,0 +1,54 @@
+./build/test_game --demo
+Chemical Mixing Challenge | Azure
+Hold POUR for next ingredient; CANCEL aborts
+Target A=10.000 g B=5.000 g | Pour A: A=0.000 B=0.000 g
+____________________________________________________________ | 0%
+____________________________________________________________
+                                                            
+Checks 0/3 | Hits 0 | Perfect 0 | Cue -
+Score 0 | Best 0 | Played 0 | Passed 0
+Result: -
+
+Chemical Mixing Challenge | Azure
+Press SKILL in # (xxx = perfect); CANCEL aborts
+Target A=10.000 g B=5.000 g | Pour B: A=10.000 B=5.000 g
+____________________________________________________________ | 0%
+____________________________________________________________
+                                                            
+Checks 0/3 | Hits 0 | Perfect 0 | Cue -
+Score 0 | Best 0 | Played 0 | Passed 0
+Result: -
+
+Chemical Mixing Challenge | Azure
+Turn potentiometer to stay in #; CANCEL aborts
+Target A=10.000 g B=5.000 g | Pour B: A=10.000 B=5.000 g
+____________________________________________________________ | 0%
+______________________________#########_____________________
+                                       ^                    
+Checks 3/3 | Hits 3 | Perfect 3 | Cue -
+Score 0 | Best 0 | Played 0 | Passed 0
+Result: -
+
+Chemical Mixing Challenge | Azure
+Press START for next round
+Target A=10.000 g B=5.000 g | Pour B: A=10.000 B=5.000 g
+____________________________________________________________ | 0%
+____________________________________________________________
+                                                            
+Checks 3/3 | Hits 3 | Perfect 3 | Cue -
+Score 1000 | Best 1000 | Played 1 | Passed 1
+Result: SUCCESS
+
+Chemical Mixing Challenge | Amber
+Press START for next round
+Target A=15.000 g B=10.000 g | Pour A: A=2.000 B=0.000 g
+____________________________________________________________ | 0%
+____________________________________________________________
+                                                            
+Checks 0/3 | Hits 0 | Perfect 0 | Cue -
+Score 0 | Best 1000 | Played 2 | Passed 1
+Result: FAIL: ingredient error exceeds 50%
+
+PASS: full success, amount failure, pour timeout, all-miss failure,
+heat timeout/invalid ADC, restart statistics, reset, tick wrap,
+warning input, ADC bounds, rendering capacity, hardware scaffold guard.

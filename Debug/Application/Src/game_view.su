@@ -1,0 +1,5 @@
+../Application/Src/game_view.c:12:20:state_text	24	static
+../Application/Src/game_view.c:28:13:build_tracks	32	static
+../Application/Src/game_view.c:54:6:GameView_IsLive	16	static
+../Application/Src/game_view.c:60:8:GameView_Format	464	static
+../Application/Src/game_view.c:119:8:GameView_FormatLive	328	static
