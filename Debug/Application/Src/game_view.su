@@ -1,5 +1,5 @@
-../Application/Src/game_view.c:12:20:state_text	24	static
-../Application/Src/game_view.c:28:13:build_tracks	32	static
-../Application/Src/game_view.c:54:6:GameView_IsLive	16	static
-../Application/Src/game_view.c:60:8:GameView_Format	464	static
-../Application/Src/game_view.c:119:8:GameView_FormatLive	328	static
+../Application/Src/game_view.c:13:20:state_text	24	static
+../Application/Src/game_view.c:29:13:build_tracks	32	static
+../Application/Src/game_view.c:56:6:GameView_IsLive	16	static
+../Application/Src/game_view.c:62:8:GameView_Format	464	static
+../Application/Src/game_view.c:124:8:GameView_FormatLive	328	static
