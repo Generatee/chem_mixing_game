@@ -1,3 +1,4 @@
+/* Presentation layer: turn Game state into ANSI text; no peripheral access. */
 #include "game_view.h"
 #include <stdio.h>
 
@@ -31,6 +32,7 @@ static void build_tracks(const Game *g, char *progress, char *zone,
     uint32_t i;
     bool show_zone;
     *percent = Game_ProgressPercent(g);
+    /* During STIR, keep the target hidden for the audible warning delay. */
     show_zone = (g->state == GAME_HEAT)
         || ((g->state == GAME_STIR) && g->check_active
             && ((g->stage_ms - g->check_start_ms)
@@ -76,6 +78,9 @@ size_t GameView_Format(const Game *g, char *buffer, size_t capacity)
     filled = (percent * GAME_BAR_WIDTH) / 100U;
     shake_level = (g->state == GAME_STIR)
         ? ((g->vibration_level > 4U) ? 4U : g->vibration_level) : 0U;
+    /* A state transition redraws the whole dashboard and resets the cursor;
+     * steady-state animation uses FormatLive() to avoid scrolling the terminal.
+     */
     count = snprintf(buffer, capacity,
         "\033[0m\033[2J\033[H"
         "\033[1;36m============================================================\033[0m\r\n"
@@ -130,6 +135,9 @@ size_t GameView_FormatLive(const Game *g, char *buffer, size_t capacity)
     build_tracks(g, progress, zone, pointer, &percent);
     shake_level = (g->state == GAME_STIR)
         ? ((g->vibration_level > 4U) ? 4U : g->vibration_level) : 0U;
+    /* These row numbers match Format() above: only amount changes while
+     * pouring; game bars and skill status change while stirring/heating.
+     */
     if (g->state == GAME_POURING) {
         count = snprintf(buffer, capacity,
             "\033[7;1H\033[2K\033[1;37mAMOUNT\033[0m   A %lu.%03lu g   B %lu.%03lu g\r\n"

@@ -194,6 +194,7 @@ void SysTick_Handler(void)
 
 /* USER CODE BEGIN 1 */
 
+/* Keep vector handlers thin: the register-level board driver owns ISR work. */
 void EXTI2_IRQHandler(void)
 {
   Board_EXTI2_IRQHandler();

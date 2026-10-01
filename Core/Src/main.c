@@ -1,3 +1,6 @@
+/* Composition root: initialize drivers, pass samples through the game, and
+ * send state-dependent outputs and terminal frames back through the Board API.
+ */
 #include "game.h"
 #include "game_view.h"
 #include "board.h"
@@ -16,6 +19,9 @@ int main(void)
     }
     for (;;) {
         if (Board_NextSample(&sample)) {
+            /* Translate the hardware-neutral Board sample into Application
+             * input; the game never sees GPIO registers or ISR calls.
+             */
             GameInput input;
             GameState previous = game.state;
             input.now_ms = sample.timestamp_ms;
@@ -34,16 +40,23 @@ int main(void)
             default: input.button_id = GAME_BUTTON_ID_NONE; break;
             }
             Game_Update(&game, &input);
+            /* Keep LEDs and buzzer as outputs of the current game state. */
             Board_SetIndicators((game.state != GAME_WAIT_START) && (game.state != GAME_RESULT),
                 (game.state == GAME_RESULT) && (game.failure == GAME_FAIL_NONE),
                 (game.state == GAME_RESULT) && (game.failure != GAME_FAIL_NONE), game.cue_active);
             Board_SetBuzzer(game.cue_active);
+            /* State changes get a clean full redraw; otherwise animate only
+             * changing rows every 50 ms to keep UART traffic bounded.
+             */
             pending_frame = pending_frame || (previous != game.state);
             if (pending_frame || (GameView_IsLive(&game)
                 && ((sample.timestamp_ms - last_frame_ms) >= 50U))) {
                 size_t size = pending_frame
                     ? GameView_Format(&game, frame, sizeof(frame))
                     : GameView_FormatLive(&game, frame, sizeof(frame));
+                /* Board_TryWrite copies accepted bytes to its TX ring, so the
+                 * same frame buffer can be reused on the next loop iteration.
+                 */
                 if ((size > 0U) && Board_TryWrite(frame, size)) {
                     pending_frame = false;
                     last_frame_ms = sample.timestamp_ms;
