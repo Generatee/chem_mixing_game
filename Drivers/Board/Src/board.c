@@ -13,6 +13,7 @@
 #define BOARD_SAMPLE_PERIOD_MS       10U
 #define BOARD_DEBOUNCE_MS            25U
 #define BOARD_SHOCK_DEBOUNCE_MS      25U
+/* Five 100 ms buckets provide a rolling 500 ms pulse-count window. */
 #define BOARD_VIBRATION_BUCKET_MS    100U
 #define BOARD_VIBRATION_BUCKETS      5U
 #define BOARD_VIBRATION_MAX_LEVEL    4U
@@ -42,6 +43,9 @@ static const BoardButtonConfig button_config[4] = {
     { GPIOB, 5U, BOARD_BUTTON_CANCEL }
 };
 
+/* Serialized interrupt producers feed this ring; main is the consumer. One
+ * slot stays empty so head == tail means empty and next(head) == tail means full.
+ */
 static volatile BoardSample event_queue[BOARD_QUEUE_SIZE];
 static volatile uint8_t event_head;
 static volatile uint8_t event_tail;
@@ -80,6 +84,7 @@ static void leave_critical(uint32_t primask)
 
 static uint8_t queue_next(uint8_t index)
 {
+    /* BOARD_QUEUE_SIZE is a power of two, so wrapping is a cheap bit mask. */
     return (uint8_t)((((uint32_t)index) + 1U) & (BOARD_QUEUE_SIZE - 1U));
 }
 
@@ -92,6 +97,9 @@ static bool queue_push(uint32_t timestamp, BoardButtonId id,
 
     next = queue_next(event_head);
     if (next != event_tail) {
+        /* Snapshot all inputs with the event so Application sees one coherent
+         * time-ordered sample instead of reading peripheral state in the ISR.
+         */
         event_queue[event_head].timestamp_ms = timestamp;
         event_queue[event_head].button_id = id;
         event_queue[event_head].event = event;
@@ -113,6 +121,7 @@ static bool queue_push(uint32_t timestamp, BoardButtonId id,
 
 static void set_mode(GPIO_TypeDef *port, uint32_t pin, uint32_t mode)
 {
+    /* Each GPIO pin has a two-bit MODER field. */
     uint32_t shift = pin * 2U;
     uint32_t mask = 3UL << shift;
     port->MODER = (port->MODER & ~mask) | ((mode & 3UL) << shift);
@@ -120,6 +129,7 @@ static void set_mode(GPIO_TypeDef *port, uint32_t pin, uint32_t mode)
 
 static void set_pull(GPIO_TypeDef *port, uint32_t pin, uint32_t pull)
 {
+    /* PUPDR encoding: 00 none, 01 pull-up, 10 pull-down. */
     uint32_t shift = pin * 2U;
     uint32_t mask = 3UL << shift;
     port->PUPDR = (port->PUPDR & ~mask) | ((pull & 3UL) << shift);
@@ -174,6 +184,9 @@ static void configure_exti_line(uint32_t line, uint32_t port_code)
     uint32_t mask = 15UL << shift;
     uint32_t line_mask = 1UL << line;
 
+    /* Route this EXTI number to the selected GPIO port, enable both edges,
+     * then clear any stale pending flag (PR is write-one-to-clear).
+     */
     SYSCFG->EXTICR[register_index] =
         (SYSCFG->EXTICR[register_index] & ~mask)
         | ((port_code & 15UL) << shift);
@@ -212,6 +225,9 @@ static void configure_gpio(void)
 #if BOARD_SHOCK_ACTIVE_LOW == 1U
     configure_input_pullup(GPIOC, 2U);
 #else
+    /* Default HW-513 variant idles low and pulses high; change the macro above
+     * and use a pull-up if the fitted module has the opposite polarity.
+     */
     configure_input_pulldown(GPIOC, 2U);
 #endif
 
@@ -230,6 +246,7 @@ static void configure_adc(void)
     RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
     (void)RCC->APB2ENR;
 
+    /* EOC interrupt delivers each conversion; TIM2 starts conversions later. */
     ADC1->CR1 = ADC_CR1_EOCIE;
     ADC1->CR2 = 0U;
     ADC1->SMPR2 = (ADC1->SMPR2 & ~ADC_SMPR2_SMP4)
@@ -279,6 +296,9 @@ static void configure_exti(void)
     configure_exti_line(5U, 1U);
     configure_exti_line(10U, 0U);
 
+    /* EXTI2 runs above TIM2 because both touch the shock pulse buckets; this
+     * prevents the timer's 100 ms rotation from interrupting an edge update.
+     */
     NVIC_SetPriority(EXTI2_IRQn, 3U);
     NVIC_SetPriority(EXTI3_IRQn, 5U);
     NVIC_SetPriority(EXTI4_IRQn, 5U);
@@ -345,6 +365,9 @@ static void process_button_line(uint32_t line)
     index = button_index(id);
     port = button_config[index].port;
     pin = button_config[index].pin;
+    /* Read the current level (both edges trigger EXTI), convert the board's
+     * active-low buttons to logical pressed/released, then reject bounce.
+     */
     high = (port->IDR & (1UL << pin)) != 0U;
 #if BOARD_ACTIVE_LOW == 1U
     pressed = !high;
@@ -367,6 +390,7 @@ static void process_button_line(uint32_t line)
 static void process_exti(uint32_t mask)
 {
     uint32_t pending = EXTI->PR & mask;
+    /* PR flags are cleared by writing one to each pending bit. */
     EXTI->PR = pending;
     if ((pending & (1UL << 2U)) != 0U) {
         bool high = (GPIOC->IDR & BOARD_SHOCK) != 0U;
@@ -378,6 +402,9 @@ static void process_exti(uint32_t mask)
 #else
         active = high;
 #endif
+        /* Count only the active transition; both edges are configured so the
+         * short mechanical pulse is caught without polling PC2 in main.
+         */
         if (active && ((!shock_edge_seen)
                 || (elapsed >= BOARD_SHOCK_DEBOUNCE_MS))) {
             uint8_t count = vibration_buckets[vibration_bucket_index];
@@ -397,6 +424,7 @@ static void process_exti(uint32_t mask)
 bool Board_Init(void)
 {
     uint32_t i;
+    /* Initialize shared state and peripherals with interrupts masked. */
     uint32_t primask = enter_critical();
     event_head = 0U;
     event_tail = 0U;
@@ -447,6 +475,9 @@ bool Board_NextSample(BoardSample *sample)
 {
     uint32_t primask;
     if ((!board_ready) || (sample == NULL)) { return false; }
+    /* Main is the queue consumer; protect the multi-field copy from an ISR
+     * advancing the producer index partway through the sample.
+     */
     primask = enter_critical();
     if (event_tail == event_head) {
         leave_critical(primask);
@@ -478,6 +509,9 @@ bool Board_TryWrite(const char *data, size_t length)
     uint32_t primask;
     if ((!board_ready) || (data == NULL)) { return false; }
     if (length == 0U) { return true; }
+    /* Copy the caller's frame into a bounded ring; TXE IRQ owns draining it,
+     * so this function never waits for serial transmission to finish.
+     */
     primask = enter_critical();
     if (tx_head >= tx_tail) {
         free_count = (uint16_t)((BOARD_TX_BUFFER_SIZE - 1U)
@@ -506,6 +540,7 @@ void Board_SetIndicators(bool playing, bool success, bool failure, bool cue)
     uint32_t reset_a = 0U;
     uint32_t set_b = 0U;
     uint32_t reset_b = 0U;
+    /* Build one BSRR write per port so each LED update is an atomic set/reset. */
     if (playing) { set_a |= BOARD_LED_BLUE; }
     else { reset_a |= BOARD_LED_BLUE; }
     if (failure || queue_overflow) { set_a |= BOARD_LED_RED; }
@@ -548,6 +583,9 @@ void Board_TIM2_IRQHandler(void)
             uint16_t total = 0U;
             uint32_t i;
             vibration_tick_divider = 0U;
+            /* Move the 500 ms window forward by one bucket and discard the
+             * oldest 100 ms of pulse counts before recalculating its level.
+             */
             ++vibration_bucket_index;
             if (vibration_bucket_index >= BOARD_VIBRATION_BUCKETS) {
                 vibration_bucket_index = 0U;
@@ -576,6 +614,9 @@ void Board_USART2_IRQHandler(void)
 {
     if (((USART2->SR & USART_SR_TXE) != 0U)
         && ((USART2->CR1 & USART_CR1_TXEIE) != 0U)) {
+        /* USART is ready for one byte: send it, or stop TX interrupts when the
+         * queue is empty so the CPU is not interrupted needlessly.
+         */
         if (tx_tail != tx_head) {
             USART2->DR = tx_buffer[tx_tail];
             tx_tail = tx_next(tx_tail);

@@ -28,6 +28,7 @@ typedef struct {
     uint8_t vibration_level;
 } BoardSample;
 
+/* Register-level setup on STM32F411RE; host stub returns false. */
 bool Board_Init(void);
 
 /* Pop chronological debounced input/timer samples. EXTI timestamps button
@@ -37,8 +38,10 @@ bool Board_Init(void);
 bool Board_NextSample(BoardSample *sample);
 
 /* Nonblocking copy into a bounded TX buffer. USART2 TXE IRQ sends the bytes. */
+/* Returns false without queuing any bytes if the entire frame will not fit. */
 bool Board_TryWrite(const char *data, size_t length);
 
+/* Set board indicators and active-high buzzer output from current game state. */
 void Board_SetIndicators(bool playing, bool success, bool failure, bool cue);
 void Board_SetBuzzer(bool enabled);
 
