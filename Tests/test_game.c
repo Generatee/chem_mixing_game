@@ -64,7 +64,8 @@ static void heat(Game *g, bool hit)
 {
     uint32_t guard = 0U;
     while ((g->state == GAME_HEAT) && (guard < 5000U)) {
-        uint16_t adc = (uint16_t)(((uint32_t)g->zone_start + 4U) * 4095U / 59U);
+        uint16_t adc = (uint16_t)((59U - ((uint32_t)g->zone_start + 4U))
+            * 4095U / 59U);
         idle(g, 10U, adc, hit);
         ++guard;
     }
@@ -151,20 +152,20 @@ int main(int argc, char **argv)
     assert(zone_delta <= 1U);
     guard = 0U;
     idle(&g, 10U, UINT16_MAX, true);
-    assert(g.pointer > 0U && g.pointer < 59U);
-    while ((g.pointer < 59U) && (guard < 1000U)) {
+    assert(g.pointer == 0U);
+    while ((g.pointer > 0U) && (guard < 1000U)) {
         idle(&g, 10U, UINT16_MAX, true);
         ++guard;
     }
-    assert(g.pointer == 59U);
+    assert(g.pointer == 0U);
     guard = 0U;
     idle(&g, 10U, 0U, true);
-    assert(g.pointer < 59U);
-    while ((g.pointer > 0U) && (guard < 1000U)) {
+    assert(g.pointer > 0U && g.pointer < 59U);
+    while ((g.pointer < 59U) && (guard < 1000U)) {
         idle(&g, 10U, 0U, true);
         ++guard;
     }
-    assert(g.pointer == 0U);
+    assert(g.pointer == 59U);
     assert(GameView_Format(&g, frame, sizeof(frame)) > 0U);
     assert(strstr(frame, "Turn potentiometer") != NULL);
     Game_Init(&cancel_game, 7U, 0U);
