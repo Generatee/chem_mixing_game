@@ -69,7 +69,7 @@ make demo
 - การประมวลผล progress ใช้ sample ของช่วงเวลาล่าสุด จึงเป็นการประมาณเชิงเวลา 10 ms; ต้องทดสอบ latency จริงโดยเฉพาะ skill check
 - `Board_TryWrite()` ต้อง copy ข้อมูลเข้าคิวก่อนคืน true, ไม่ block, และไม่เก็บ pointer ไปยัง frame ที่ main จะเขียนทับ
 - หน้าจอเต็มจะวาดใหม่เมื่อตัวเกมเปลี่ยน state เท่านั้น ระหว่างเทจะเขียนทับเฉพาะแถวปริมาณทุก 50 ms; ระหว่างกวน/ให้ความร้อนจะอัปเดตเฉพาะแถว progress, zone, pointer และ skill status ทุก 50 ms หน้ารอและหน้าผลไม่มีการส่งเฟรมซ้ำ
-- ในขั้น HEAT zone จะสุ่มเป้าหมายใหม่ทุก 1–2 s แล้วเลื่อนเข้าหาเป้าหมายด้วยความเร็วคงที่ ไม่กระโดดข้ามหน้าจอ ส่วน pointer จาก potentiometer ใช้ fixed-point slew rate เพื่อให้การหมุนปุ่มถูกแสดงเป็นการเคลื่อนที่ต่อเนื่อง
+- ในขั้น HEAT zone จะสุ่มเป้าหมายใหม่ทุก 1–2 s แล้วเลื่อนเข้าหาเป้าหมายด้วยความเร็วคงที่ ไม่กระโดดข้ามหน้าจอ ส่วน pointer จาก potentiometer ใช้ fixed-point slew rate และกลับทิศ ADC ให้ตรงกับการหมุนจริง; ขณะ pointer อยู่ใน zone progress เพิ่มที่ 2 เท่าของเวลา
 - `Board_SetIndicators()` ควบคุม LED สี่ดวงตาม playing/success/failure/cue; `Board_SetBuzzer()` ขับ PC3 แบบ active-high
 - ก่อนแสดง skill check จะเปิด buzzer 180 ms แล้วเว้นช่วงเงียบจนเริ่มแสดง pointer ประมาณ 700 ms หลัง cue เริ่ม
 - HW-513 ใช้ EXTI2 ที่ PC2; driver นับขอบ active ในหน้าต่างล่าสุด 500 ms เป็นระดับ 0–4 ขีดใน terminal ค่านี้เป็นระดับจากความถี่ pulse ไม่ใช่ค่าความเร่งที่ calibrate แล้ว
