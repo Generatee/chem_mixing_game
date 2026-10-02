@@ -1,92 +1,96 @@
 # Chemical Mixing Challenge — STM32F411RE
 
-โครงโปรเจ็คเกมจำลองผสมสารเคมีสำหรับวิชา Microprocessors and Interfaces
+เกมจำลองเตรียมสารเคมีสำหรับบอร์ด NUCLEO-F411RE ใช้ปุ่มและ potentiometer/shock sensor เป็นอินพุต แสดงเกมผ่าน UART terminal และควบคุม LED/buzzer/RGB ผ่าน register drivers
 
-**สถานะ:** Application และ register drivers สำหรับบอร์ดจริงเชื่อมต่อกันแล้ว; ทดสอบ compile/link ผ่าน แต่ยังต้อง flash และทดสอบกับอุปกรณ์จริง
+**สถานะ:** สูตรและเกมเพลย์ทำงานใน host simulation; firmware cross-compile/link ผ่านแล้ว ยังไม่ได้ flash หรือทดสอบสายและโมดูลกับบอร์ดจริง
 
-## โครงสร้าง
+## โครงสร้างโปรแกรม
 
 ```text
-Application/
-  Inc/game.h             สถานะ ข้อมูลเกม อินพุต และ API
-  Src/game.c             สูตร PRNG การเท กวน อุณหภูมิ คะแนน และสถิติ
-  Inc/game_view.h
-  Src/game_view.c        แปลงข้อมูลเกมเป็นข้อความ ANSI
-Drivers/
-  Board/Inc/board.h      Interface ฮาร์ดแวร์ (ไม่รู้จักกติกาเกม)
-  Board/Src/board.c      register drivers: GPIO/EXTI, ADC EOC IRQ, TIM2 IRQ, USART2 TX IRQ, buzzer
-  CMSIS/                ไฟล์จาก ST เดิม
-  STM32F4xx_HAL_Driver/  ไฟล์จาก CubeIDE เดิม ไม่ใช่ driver เกมที่เขียนเพิ่ม
-Core/Src/main.c         เชื่อม Board → Game → View → Board
-Tests/test_game.c       ทดสอบบน PC ด้วยเวลาและอินพุตจำลอง
-Makefile                คำสั่ง host test/demo (แยกจาก CubeIDE build)
-docs/PROGRESS.md        รายงานความคืบหน้าและข้อจำกัด
-docs/host_demo.txt      ตัวอย่างผลจำลองที่สร้างจากโค้ดจริง
+Application/Inc/game.h       data model ของสูตร, ขั้น, input/output และ API เกม
+Application/Src/game.c       recipe runner, state handlers, scoring, pH pure functions
+Application/Inc/game_view.h
+Application/Src/game_view.c  ANSI dashboard และ live rows
+Drivers/Board/Inc/board.h    interface คั่น Application กับฮาร์ดแวร์
+Drivers/Board/Src/board.c    register drivers: GPIO/EXTI, ADC, TIM2, TIM3 PWM, USART2
+Core/Src/main.c              ส่ง BoardSample → GameInput และ GameOutput → Board
+Tests/test_game.c            host tests ไม่ต้องมีบอร์ด
+docs/PROGRESS.md             รายงานความคืบหน้า
 ```
 
-Application ไม่ include `stm32f4xx.h` และไม่อ่าน register ส่วน Drivers ใช้ header นี้ควบคุม register โดยตรง ไม่มี HAL calls ในโค้ดเกมที่เพิ่ม
+Application ไม่ include `stm32f4xx.h`; ตัวอ่านสูตร dispatch ขั้นปัจจุบันเป็น POUR/STIR/HEAT/TITRATE และแต่ละ handler คืน RUNNING, DONE หรือ FAILED ส่วน Drivers ใช้ register ของ STM32F4 โดยตรง ไม่ใช้ HAL calls กับ peripheral ที่เพิ่มในงานนี้
 
-## Pin map และปุ่มควบคุม
+## สูตรและรูปแบบขั้น
 
-| อุปกรณ์ | ขา MCU | การใช้งาน |
+| สูตร | ลำดับขั้น |
+|---|---|
+| Azure | POUR A → POUR B → STIR NORMAL → HEAT SMOOTH |
+| Amber | POUR A → STIR REVERSE → POUR B แบบหนืด → HEAT DART |
+| Jade | POUR A → TITRATE → STIR NO CUE |
+| Violet | POUR A → TITRATE → HEAT FAST → STIR DOUBLE |
+
+ข้อมูลแต่ละขั้นอยู่ใน recipe table และรองรับได้สูงสุด 6 ขั้น สูตรสุ่มทุกครั้งที่เริ่มรอบ; เป้าหมาย POUR สุ่ม ±20% จากค่าฐาน คะแนนของแต่ละขั้นอยู่ในช่วง 0–1000 และคะแนนรอบสำเร็จเป็นค่าเฉลี่ยขั้นทั้งหมด ขั้นที่ fail หรือกด CANCEL ทำให้รอบได้ 0 คะแนน
+
+TITRATE ใช้หน่วย 0.01 mL; endpoint สุ่มในช่วงสูตร (ปัจจุบัน 15–25 mL) แต่ UI เปิดเผยช่วงเท่านั้น ต้องปิดวาล์วด้วย potentiometer ก่อนเริ่ม จากนั้น pot ควบคุมอัตราไหล 0–2 mL/s, POUR เติม 0.05 mL, shock sensor จำลองการเขย่า และ SKILL ยืนยัน endpoint โมเดลกรดแก่–เบสแก่เป็น lookup table 20 จุดพร้อม integer interpolation; เป็นโมเดลเกมเพื่อการเรียน ไม่ใช่ค่าทดลองหรือเครื่องวัด pH
+
+## Pin map
+
+| อุปกรณ์/สัญญาณ | MCU pin และ peripheral | ตำแหน่ง Nucleo |
 |---|---|---|
-| START | PA10 / EXTI10 | เริ่มรอบใหม่ |
-| POUR | PB3 / EXTI3 | กดค้างเพื่อเทสาร แล้วปล่อยเพื่อยืนยัน |
-| SKILL | PB4 / EXTI4 | กดในช่วง `#` ของ skill check |
-| CANCEL | PB5 / EXTI5 | ยกเลิกรอบปัจจุบันและนับเป็น fail |
-| Potentiometer | PA4 / ADC1 channel 4 | ควบคุม pointer ในขั้นอุณหภูมิ |
-| LED Blue | PA5 | กำลังเล่น |
-| LED Red | PA6 | fail หรือ input queue overflow |
-| LED Yellow | PA7 | cue ช่วง skill check |
-| LED Green | PB6 | success |
-| Shock sensor HW-513 | PC2 / EXTI2 (CN7-35) | นับขอบสัญญาณเพื่อประเมินการสั่น |
-| Buzzer HW-512 | PC3 (CN7-37) | ส่งเสียง cue ก่อน skill check |
-| UART2 TX/RX | PA2/PA3, AF7 | ST-LINK Virtual COM, 115200 8N1 |
+| START | PA10 / EXTI10 | CN7-33 |
+| POUR | PB3 / EXTI3 | CN10-31 |
+| SKILL | PB4 / EXTI4 | CN10-27 |
+| CANCEL | PB5 / EXTI5 | CN10-29 |
+| Potentiometer | PA4 / ADC1_IN4 | CN7-32 หรือ Arduino A2 ที่ CN8-3 |
+| LED Blue / Red / Yellow | PA5 / PA6 / PA7 | CN10-11 / CN10-13 / CN10-15 |
+| LED Green | PB6 | CN10-17 |
+| Shock sensor HW-513 | PC2 / EXTI2 | CN7-35 |
+| Buzzer HW-512 | PC3 | CN7-37 |
+| UART2 TX/RX | PA2 / PA3, AF7 | CN10-35 / CN10-37; ST-LINK Virtual COM |
+| RGB R | PC6 / TIM3_CH1, AF2 | CN10-4 |
+| RGB G | PC7 / TIM3_CH2, AF2 | CN10-19; Arduino D9 ที่ CN5-2 |
+| RGB B | PC8 / TIM3_CH3, AF2 | CN10-2 |
 
-การต่อเพิ่ม: HW-513 ขา S → PC2, ขากลาง (+) → 3V3 (CN7-16), ขา − → GND (CN7-20); HW-512 ขา S → PC3, ขากลางไม่ต่อ, ขา − → GND (CN7-20) ร่วมกันกับ sensor
+TIM2 เป็นฐานเวลา 1 ms; TIM3 ใช้ PWM ทั้งสามช่องที่ประมาณ 1 kHz โดยตั้ง `PSC=15`, `ARR=999` ภายใต้ clock 16 MHz ปัจจุบัน ค่า `Board_SetRgb(r,g,b)` ใช้ช่วง 0–1000 และ main ส่งสีผ่าน `GameOutput` แยกจาก driver
 
-ปุ่มตั้งเป็น input pull-up และถือว่า active-low (`BOARD_ACTIVE_LOW=1U`) หาก shield ต่อ polarity ตรงข้ามให้แก้ macro ใน `Drivers/Board/Src/board.c` หลังตรวจวงจรจริง PB3 อาจแชร์กับ trace/SWO ของ debugger; driver ปิด DBGMCU/ITM/TPI trace แล้ว แต่บน Nucleo ให้ตรวจ solder bridge `SB15 (SWO)` ด้วย และเปิดเป็น OFF หากต้องการแยก PB3 จากวงจร SWO
+### การต่อสาย RGB
 
-## ทดสอบโดยไม่ใช้บอร์ด
+| ขาโมดูล RGB | ต่อกับบอร์ดเมื่อเป็น common cathode | ต่อกับบอร์ดเมื่อเป็น common anode |
+|---|---|---|
+| R | PC6 / CN10-4 | PC6 / CN10-4 |
+| G | PC7 / CN10-19 | PC7 / CN10-19 |
+| B | PC8 / CN10-2 | PC8 / CN10-2 |
+| ขาร่วม `GND` หรือ `VCC` | GND เช่น CN10-20 | +3V3 เช่น CN7-16 |
 
-จาก directory ของโปรเจ็ค (ต้องมี C compiler และ make):
+`Drivers/Board/Inc/board.h` ตั้ง `BOARD_RGB_COMMON_ANODE` เป็น `0U` โดยปริยาย (common cathode); สำหรับ common anode เปลี่ยนเป็น `1U`, แล้ว driver กลับค่า PWM duty ให้ ช่อง R/G/B ต้องมีตัวต้านทานจำกัดกระแสแยกกันถ้าเป็น LED เปล่า: ใช้ประมาณ 220–330 Ω ต่อสี; ถ้าโมดูลมีตัวต้านทานบนแผงอยู่แล้ว ไม่ต้องใส่ซ้ำ ตรวจสกรีน `GND`/`VCC` หรือใช้ diode-test ของ multimeter ยืนยัน common pin ก่อนจ่ายไฟ เพราะยังไม่ได้ตรวจรุ่นโมดูลจริง
+
+RGB แสดงสีผสม A:B ระหว่างเท, สี indicator/flash ระหว่าง TITRATE, สีส้มเมื่ออยู่นอก heat zone ต่อเนื่องอย่างน้อย 2 s, สีประจำสูตรเมื่อสำเร็จ และสีแดงเมื่อ fail ตัวอย่างสีสำเร็จคือ Azure ฟ้า, Amber ส้ม, Jade เขียว และ Violet ม่วง
+
+PC6/PC7/PC8 ไม่ได้ถูกใช้โดย driver ปัจจุบัน และไม่ชนกับปุ่ม, LED, pot, UART, shock sensor หรือ buzzer ที่ระบุด้านบน อย่างไรก็ตาม PC7 ยังเป็น Arduino D9 ด้วย จึงต้องตรวจ pin map/schematic ของ shield ที่เสียบอยู่และอุปกรณ์ภายนอกก่อนต่อสาย; shield ของรายวิชายังไม่ได้ยืนยันว่าใช้ D9 หรือ CN10-19 หรือไม่
+
+ปุ่มเป็น active-low input pull-up; pot ต่อปลายกับ 3V3/GND และ wiper ที่ PA4; shock sensor และ buzzer ใช้ PC2/PC3 ตามตารางเดิม ขา PB3 แชร์กับ SWO บน MCU จึงปิด trace ใน driver เพื่อใช้เป็นปุ่มต่อไป
+
+## หน้าจอและ UART
+
+หน้าจอวาด checklist ของสูตรเต็มเมื่อเปลี่ยน state หรือ step; live update เขียนทับเฉพาะแถวที่เคลื่อนไหวทุก 50 ms รายการ live frame ถูกจำกัดไม่เกิน 483 bytes ตาม test เพื่อไม่เพิ่มภาระ UART จากขนาดเฟรมเดิม TITRATE แสดงปริมาตร วาล์ว ข้อความ `CLOSE STOPCOCK` และ swatch สี ANSI truecolor
+
+เปิด terminal ที่รองรับ ANSI/VT100 และตั้ง 115200 baud, 8N1, ปิด software flow control ตัวอย่างบน iTerm2:
+
+```sh
+screen -fn /dev/cu.usbmodemXXXX 115200,cs8,-ixon,-ixoff
+```
+
+## ทดสอบและ build
 
 ```sh
 make test
 make demo
 ```
 
-`make demo` เรียกการเล่นอัตโนมัติและพิมพ์ภาพแต่ละช่วง ไม่รับปุ่มหรือ potentiometer จริง ผล test คือหลักฐานของ logic เท่านั้น
+`make test` ตรวจสูตรทุกแบบ, step score, STIR/HEAT variants, TITRATE endpoint/หยดเกิน/ปิดวาล์วก่อนเริ่ม, pH monotonicity, output/UI และขนาด live UART frame `make demo` เป็น host simulation เท่านั้น
 
-เปิด [รายงานความคืบหน้า](docs/PROGRESS.md) เพื่อดูข้อความที่ส่งอาจารย์ได้
+Firmware target สร้างด้วย STM32CubeIDE project build (`make -C Debug all` เมื่อ ARM GCC อยู่ใน PATH) Host build ใช้ stub `Board_Init()` ที่คืน false โดยตั้งใจ เกมไม่ได้ทดสอบบนบอร์ดจริงจนกว่าจะ flash และตรวจ polarity/สาย/อัตรา PWM ด้วยอุปกรณ์
 
-## การเชื่อม Driver และการทดสอบบอร์ด
+## ขอบเขตมาตรฐาน
 
-- `Board_Init()` ตั้งค่า register และคืน true บน target STM32F411xE; host build จะใช้ stub เพื่อทดสอบ Application และ main จะหยุดรอเมื่อคอมไพล์ host โดยตั้งใจ
-- `Board_NextSample()` ส่ง snapshot ที่มีเวลา ms, event ปุ่ม, ADC และ adc_valid ตามลำดับเวลา ห้ามเรียก Game จาก ISR
-- ส่ง tick/information อย่างน้อยทุก 10 ms แม้ไม่มีการกดปุ่ม ตัวเกมไม่มี delay และไม่รอ UART/ADC
-- Driver normalize polarity และ debounce 25 ms; เก็บ timestamp ของ edge ที่ยืนยันแล้ว อย่าใช้เวลารับส่ง UART เป็นเวลาตัดสินปุ่ม
-- การประมวลผล progress ใช้ sample ของช่วงเวลาล่าสุด จึงเป็นการประมาณเชิงเวลา 10 ms; ต้องทดสอบ latency จริงโดยเฉพาะ skill check
-- `Board_TryWrite()` ต้อง copy ข้อมูลเข้าคิวก่อนคืน true, ไม่ block, และไม่เก็บ pointer ไปยัง frame ที่ main จะเขียนทับ
-- หน้าจอเต็มจะวาดใหม่เมื่อตัวเกมเปลี่ยน state เท่านั้น ระหว่างเทจะเขียนทับเฉพาะแถวปริมาณทุก 50 ms; ระหว่างกวน/ให้ความร้อนจะอัปเดตเฉพาะแถว progress, zone, pointer และ skill status ทุก 50 ms หน้ารอและหน้าผลไม่มีการส่งเฟรมซ้ำ
-- ในขั้น HEAT zone จะสุ่มเป้าหมายใหม่ทุก 1–2 s แล้วเลื่อนเข้าหาเป้าหมายด้วยความเร็วคงที่ ไม่กระโดดข้ามหน้าจอ ส่วน pointer จาก potentiometer ใช้ fixed-point slew rate และกลับทิศ ADC ให้ตรงกับการหมุนจริง; ขณะ pointer อยู่ใน zone progress เพิ่มที่ 2 เท่าของเวลา
-- `Board_SetIndicators()` ควบคุม LED สี่ดวงตาม playing/success/failure/cue; `Board_SetBuzzer()` ขับ PC3 แบบ active-high
-- ก่อนแสดง skill check จะเปิด buzzer 180 ms แล้วเว้นช่วงเงียบจนเริ่มแสดง pointer ประมาณ 700 ms หลัง cue เริ่ม
-- HW-513 ใช้ EXTI2 ที่ PC2; driver นับขอบ active ในหน้าต่างล่าสุด 500 ms เป็นระดับ 0–4 ขีดใน terminal ค่านี้เป็นระดับจากความถี่ pulse ไม่ใช่ค่าความเร่งที่ calibrate แล้ว
-- ระหว่างกวน progress เพิ่มตามระดับการสั่น; เมื่อไม่มี pulse จะค่อย ๆ ลดที่ 10% ของอัตราเวลา และมี timeout 60 s กันกรณี sensor ไม่ส่งสัญญาณ
-- UART TX และ ADC ใช้ interrupt; EXTI ใช้ 5 lines (ปุ่ม 4 และ shock sensor 1); TIM2 เป็น Additional Peripheral และสร้าง tick 1 ms โดยตั้ง `PSC=0`, `ARR=15999` (ต้องไม่ปล่อย ARR เป็นศูนย์ เพราะ timer จะไม่เดิน)
-
-ก่อน flash ให้ตรวจว่าการต่อปุ่มเป็น active-low, potentiometer มีปลายอยู่ที่ 3.3 V/GND และ cursor ต่อ PA4, shield ไม่ได้ใช้ PA2/PA3 ซ้ำกับ UART เฟิร์มแวร์ใช้ ANSI cursor positioning และสี; หน้าจอเต็มจะล้างเฉพาะตอน state เปลี่ยน แล้วเขียนทับแถวที่กำลังเคลื่อนไหว จึงควรใช้ terminal ที่รองรับ ANSI/VT100 เต็มรูปแบบ
-
-ใช้ iTerm2 ผ่าน `screen`: Disconnect โปรแกรม serial อื่นก่อน เพราะพอร์ตเปิดพร้อมกันไม่ได้ จากนั้นตรวจชื่อพอร์ตด้วย `ls /dev/cu.usbmodem*` แล้วรัน `screen -fn /dev/cu.usbmodem11103 115200,cs8,-ixon,-ixoff` (แทนชื่อพอร์ตให้ตรงกับเครื่อง) คำสั่งนี้ใช้ 115200 8N1, ปิด software flow control และเปิด VT100/ANSI terminal emulation ออกจาก `screen` ด้วย `Ctrl-A` แล้วกด `Ctrl-\\` และยืนยัน `y`
-
-## CubeIDE
-
-เพิ่ม Application source path และ include paths ของ Application/Board ใน `.cproject` ทั้ง Debug/Release แล้ว และแก้ build path ให้ชี้ `chem_mixing_game/Debug` หรือ `chem_mixing_game/Release` รวมถึง launch configuration ให้ดาวน์โหลด `Debug/chem_mixing_game.elf` ให้ Refresh โปรเจ็คและให้ IDE สร้าง managed makefiles ใหม่ จากนั้นเลือกชื่อโปรเจ็คปัจจุบันและ Build ใหม่ อย่าใช้ไฟล์/ELF เก่าใน `Debug/` เป็นหลักฐานว่าเฟิร์มแวร์ใหม่นี้ build แล้ว
-
-ทดสอบ cross-compile และ full firmware link ด้วย ARM GCC แล้ว แต่ยังไม่ได้ flash หรือทดสอบการตอบสนองกับบอร์ดจริง อย่า regenerate จาก `.ioc` เก่าโดยไม่สำรองงาน เพราะอาจทับ main หรือ configuration
-
-## MISRA-C
-
-ใช้ขนาดข้อมูลแน่นอน, ขอบเขต buffer, จำนวนเต็ม และ static storage เป็นหลัก แต่ยังไม่ได้ตรวจ MISRA-C check sheet รวมถึง `snprintf`, compound literal, PRNG unsigned shifts/wrap และโค้ด vendor จึงไม่อ้างว่า MISRA compliant
-# chem_mixing_game
+ยังไม่ได้ตรวจ MISRA-C checklist 22 ข้อของบริษัท จึงไม่อ้างว่าโค้ดผ่าน MISRA-C; ต้องขอ checklist จากผู้สอน/วิทยากรและทวนกับ codebase ก่อนส่งฉบับสุดท้าย
