@@ -1,63 +1,65 @@
 # ความคืบหน้าโครงงาน Chemical Mixing Challenge
 
-วันที่ 24 กันยายน 2026 — ระยะ: เพิ่ม shock sensor และ buzzer สำหรับเกมบนบอร์ดจริง
+วันที่ 1 ตุลาคม 2026 — ระยะ: recipe runner, รูปแบบขั้น, TITRATE และ RGB PWM
 
 ## ข้อความสำหรับรายงานอาจารย์
 
-> ขณะนี้ได้วางโครงสร้างโปรแกรมโดยแยก Application และ Drivers ชัดเจน และเพิ่ม HW-513 ที่ PC2/EXTI2 สำหรับจำลองการคน พร้อมแสดงระดับสั่น 0–4 ใน terminal รวมถึง HW-512 ที่ PC3 ซึ่งเตือนก่อน skill check เฟิร์มแวร์คอมไพล์และ link เป็น ELF ได้แล้ว ขั้นต่อไปคือ flash ตรวจ polarity/ความไวของ sensor และทดสอบเสียงกับบอร์ดจริง
+> ปรับเกมจาก state machine ที่กำหนดลำดับตายตัวเป็นตัวอ่านสูตรแบบ data-driven รองรับได้สูงสุด 6 ขั้น และแยก Application ออกจาก register-level Board Drivers ชัดเจน เพิ่มรูปแบบ POUR/STIR/HEAT และขั้น TITRATE พร้อมโมเดล pH แบบ integer/pure function, เพิ่มหน้าจอ checklist และเพิ่ม RGB LED ผ่าน TIM3 PWM 3 ช่อง เฟิร์มแวร์ cross-compile/link ผ่าน และ host tests ผ่าน; ขั้นต่อไปคือ flash และตรวจการต่อสาย/ขั้ว RGB กับบอร์ดจริง
 
-## สิ่งที่ทำเสร็จในรอบนี้
+## สิ่งที่ทำเสร็จ
 
-| ส่วน | ผลงานที่เปิดแสดงได้ | สถานะ |
+| ส่วน | ความคืบหน้า |
+|---|---|
+| Recipe runner | `Game_Update()` dispatch ขั้นปัจจุบันผ่าน `switch`; handler คืน RUNNING/DONE/FAILED; รองรับสูงสุด 6 ขั้นและ step type ซ้ำในสูตรเดียว |
+| สูตร | Azure: POUR A → POUR B → STIR NORMAL → HEAT SMOOTH; Amber: POUR A → STIR REVERSE → POUR B หนืด → HEAT DART; Jade: POUR A → TITRATE → STIR NO CUE; Violet: POUR A → TITRATE → HEAT FAST → STIR DOUBLE |
+| POUR | แต่ละ step กำหนดสาร, flow mg/ms และ target nominal; สุ่ม target ±20%; flow สารหนืด 4 mg/ms; แถบ Phase 1 แสดง `#` และ marker เป้าหมาย `|` |
+| STIR | NORMAL, REVERSE, NO CUE และ DOUBLE; DOUBLE ต้องกดโดนสองโซนใน sweep เดียว; shock sensor PC2 ยังเป็นอินพุตจำลองการคน; NO CUE ปิด buzzer และ LED เหลือง |
+| HEAT | SMOOTH แบบเดิม, DART หยุดแล้วพุ่งย้าย zone, FAST เพิ่มความเร็ว/ความถี่การเปลี่ยนเป้าหมาย; potentiometer ยังควบคุม pointer แบบ smooth และกลับทิศตามการติดตั้งเดิม |
+| TITRATE | ใช้ centi-mL, endpoint สุ่มในช่วงสูตร; ต้องปิด stopcock ด้วย pot ก่อน; pot ไหลสูงสุด 200 หน่วย 0.01 mL/s; POUR เติมหนึ่งหยด 0.05 mL; SKILL ยืนยัน; shock ลดเวลาสีวาบ; fail เมื่อยืนยันก่อน endpoint, เกิน 5 หยด หรือ timeout 90 s |
+| pH/indicator | ตาราง titration 20 จุดพร้อม integer interpolation; `Game_TitratePh100()` และ `Game_TitrateIndicatorForPh100()` เป็น pure functions; แบ่งใส/ชมพูอ่อน/ชมพูเข้มและจำลอง transient pink flash |
+| Scoring | ทุกขั้นเก็บ 0–1000; คะแนนรอบสำเร็จเป็นค่าเฉลี่ยคะแนนขั้น; รอบ fail/cancel ได้ 0; high score/stats เก็บขณะยังจ่ายไฟ |
+| UI/UART | Dashboard วาด checklist สูตร; main redraw เมื่อ state หรือ step เปลี่ยน; live frame สำหรับ POUR/STIR/HEAT/TITRATE ไม่เกิน 483 bytes ตาม assertions ใน host tests; TITRATE แสดง burette, valve และ ANSI truecolor swatch |
+| RGB output | Application ส่ง `GameOutput` ให้ main; driver ใช้ TIM3_CH1/2/3 บน PC6/7/8, AF2, ประมาณ 1 kHz, duty 0–1000; TIM2 ยังเป็นฐานเวลาเดิม; default macro เป็น common cathode และรองรับ common anode |
+| Existing hardware | ปุ่ม PA10/PB3/PB4/PB5 ใช้ EXTI; LEDs PA5/PA6/PA7/PB6; potentiometer PA4/ADC interrupt; shock PC2/EXTI; buzzer PC3; UART2 PA2/PA3 interrupt |
+
+## Pin map เพิ่ม RGB
+
+| สี/สัญญาณ | MCU pin | Nucleo-F411RE header |
 |---|---|---|
-| โครงสร้าง | `Application/`, `Drivers/Board/`, `Core/Src/main.c` | แยกหน้าที่และเชื่อม API แล้ว |
-| State machine | `Application/Src/game.c` | ทำงานกับเวลา/อินพุตจำลอง |
-| สูตร | 4 สูตรสมมติ แต่ละสูตรมีสาร A และ B | ปริมาณต่างกัน; ความยากรายสูตรยังไม่จูน |
-| เทสาร | 10 g/s, เทครั้งเดียวต่อสาร, แยกการกดเริ่มจากการเท | ผ่านการทดสอบจำลอง |
-| กวน | ใช้ HW-513 ที่ PC2/EXTI2 เป็นอินพุตการสั่น; progress เพิ่มเมื่อมี pulse และลดช้าเมื่อเงียบ; แสดงระดับ 0–4 ขีด | เชื่อม EXTI และ game state แล้ว; ต้องทดสอบ polarity/ความไวกับโมดูลจริง |
-| Skill check | HW-512 ที่ PC3 เตือน 180 ms ก่อนแถบ/ตัวชี้เริ่มแสดงหลัง 700 ms | เชื่อม register GPIO output แล้ว; ต้องฟังเสียงและจูนระยะเตือนบนบอร์ดจริง |
-| อุณหภูมิ | เป้าหมายเปลี่ยนทุก 1–2 s และเลื่อนแบบ smooth; กลับทิศ ADC ให้ pointer ตรงกับ potentiometer; progress ใน zone เพิ่ม 2 เท่าของเวลา | ปรับ logic แล้ว; ต้องจูนทิศและความเร็วกับบอร์ดจริง |
-| ผลและสถิติ | คะแนนเบื้องต้น, fail reason, จำนวนรอบ/ผ่าน/คะแนนสูงสุด | ผ่านการทดสอบจำลอง |
-| หน้าจอ | `Application/Src/game_view.c` และ `Core/Src/main.c` | Dashboard ANSI มีสี; ล้าง/วาดเต็มเมื่อ state เปลี่ยน; ระหว่างเล่นเขียนทับเฉพาะแถวที่เคลื่อนไหวทุก 50 ms; หน้ารอไม่ส่งเฟรมซ้ำ |
-| Driver | `Drivers/Board/Inc/board.h`, `Drivers/Board/Src/board.c` | ใช้ register จริงสำหรับ GPIO/EXTI, TIM2, ADC, USART2, shock sensor และ buzzer; ปิด DBGMCU/ITM/TPI trace เพื่อสงวน PB3 เป็นปุ่ม; แก้ TIM2 ARR ไม่ให้เป็นศูนย์ |
-| CubeIDE | `.cproject`, `KKU26_Lab1.1_6730403748_Krittipong Debug.launch` | เพิ่ม source/include paths, แก้ build path และแก้ launch ให้ดาวน์โหลด `Debug/chem_mixing_game.elf` |
+| R | PC6 / TIM3_CH1 AF2 | CN10-4 |
+| G | PC7 / TIM3_CH2 AF2 | CN10-19 (Arduino D9 คือ CN5-2) |
+| B | PC8 / TIM3_CH3 AF2 | CN10-2 |
+| Common cathode | GND | เช่น CN10-20 |
+| Common anode | +3V3 | เช่น CN7-16 |
+
+Pin map นี้อิงตาราง ST morpho connector ของ NUCLEO-F411RE ใน [UM1724](https://www.st.com/resource/en/user_manual/dm00105823.pdf); PC6/PC7/PC8 เป็น TIM3 CH1/CH2/CH3 ที่ AF2 ตาม [STM32F411 datasheet DS10314](https://www.st.com/content/ccc/resource/technical/document/datasheet/b3/a5/46/3b/b4/e5/4c/85/DM00115249.pdf/files/DM00115249.pdf/jcr%3Acontent/translations/en.DM00115249.pdf)
+
+`BOARD_RGB_COMMON_ANODE` อยู่ใน `Drivers/Board/Inc/board.h` (ค่าเริ่มต้น `0U`); เปลี่ยนเป็น `1U` ถ้า common pin เป็น VCC. โมดูลจริงยังไม่ได้ยืนยันว่าเป็น common cathode/anode หรือมี resistor บนแผงหรือไม่. ถ้าเป็น bare RGB LED ให้ใส่ 220–330 Ω แยกในสาย R/G/B; ถ้ามี resistor บน module แล้วไม่ต้องซ้ำ. PC7 ยังเป็น D9 จึงต้องตรวจ shield ที่เสียบอยู่ก่อนต่อสายจริง.
 
 ## หลักฐานการตรวจสอบ
 
-- การทดสอบ host ก่อนเพิ่ม shock sensor ผ่านกรณีสำเร็จทั้งรอบ, ปริมาณสารผิด, เทนานเกินไป, พลาด skill check ทุกครั้ง และอุณหภูมิหมดเวลาเมื่อยังไม่มี ADC sample ที่ใช้ได้; ยังไม่ได้รันชุดทดสอบซ้ำหลังปรับอินพุตการสั่น
-- ตรวจการเก็บสถิติเมื่อเริ่มใหม่ การล้างสถิติเมื่อ initialize ใหม่ การนับผลเพียงครั้งเดียว และการจับเวลาข้าม uint32 tick rollover
-- ตรวจ ADC ค่าขอบเขต, การกดช่วงเตือน และ buffer ขนาดเล็กของตัวสร้างหน้าจอ
-- รันชุดทดสอบด้วย AddressSanitizer และ UndefinedBehaviorSanitizer ผ่าน
-- ARM GCC build/link หลังเพิ่ม sensor และ buzzer ผ่าน: Flash `.text` 16,296 B + `.data` 80 B; RAM `.bss` 6,680 B + `.data` 80 B
-- ปรับ test harness เดิมให้จำลอง sensor pulses แล้ว แต่ยังไม่ได้รัน host test หลังการเปลี่ยนแปลงรอบนี้
-- ยังไม่ได้ flash หรือยืนยันการตอบสนองของอุปกรณ์กับบอร์ดจริง
-- `make demo` เป็นการเล่นอัตโนมัติด้วยข้อมูลจำลอง ไม่ใช่เกม interactive หรือ log จาก UART
+- `make test` ผ่าน: เล่นจบครบ Azure/Amber/Jade/Violet, เช็คค่าเฉลี่ยคะแนน, target POUR สุ่มในช่วง ±20%, STIR/HEAT variants, CANCEL ทุกขั้น, TITRATE ถึง endpoint/เกินหนึ่งหยด/เกินหกหยด/ยืนยันก่อนถึง/เริ่มโดยวาล์วเปิด, monotonic/ชันรอบ endpoint, RGB output semantics และ truecolor UI
+- ตรวจ UART live frames สำหรับ POUR/STIR/HEAT/TITRATE ให้อยู่ภายใน 483 bytes
+- ARM GCC cross-compile/link ผ่าน STM32CubeIDE Debug build: `.text` 27,364 B, `.data` 80 B, `.bss` 7,808 B
+- Host tests ทดสอบ logic/UI ไม่ได้จำลอง timing jitter, current draw, RGB polarity, UART terminal จริง หรือ response ของ sensor บนบอร์ด
+- ยังไม่ได้ flash และตรวจการทำงานจริง; ยังไม่มีหลักฐานยืนยันการชนกับ shield ทางกายภาพ
 
-## ค่ากติกาเบื้องต้น (ปรับจูนภายหลัง)
+## ค่าจำลองที่ตั้งไว้
 
-- ปริมาณใช้จำนวนเต็มหน่วย mg; เวลาหน่วย ms; ไม่ใช้ floating point หรือ dynamic allocation ในโค้ดเกม
-- เทผิดมากกว่า 50% ของเป้าหมาย หรือกดค้างถึง 10 s: fail
-- กวน: งานพื้นฐาน 30 s; hit เพิ่ม 1.5 s, perfect เพิ่ม 3 s, miss ลด 2 s ของ progress
-- Skill check: buzzer เตือน 180 ms, เริ่มแสดง pointer หลัง cue เริ่ม 700 ms (มีช่วงเงียบก่อนแสดงประมาณ 520 ms), วิ่ง 2.4 s; ใช้ความเร็วและความกว้างคงที่ก่อนเพื่อจูนง่าย
-- การคน: สรุปขอบ active ของ sensor ในหน้าต่าง 500 ms เป็นระดับ 0–4; progress เพิ่มตามระดับดังกล่าวและลด 10% ต่อเวลาปกติเมื่อไม่มี pulse; จำกัดเวลาคน 60 s; ระดับนี้เป็นตัวชี้ความถี่ pulse ไม่ใช่การวัดแรงสั่นแบบ calibrate
-- มี 3 โอกาสเสมอก่อนจบกวน; ไม่กดจน pointer หมดช่วงนับเป็น miss; พลาดครบทุกครั้งถือว่า fail
-- กดระหว่างช่วงเตือนถูกละเลย; การกดหนึ่งครั้งจบ skill check ที่เปิดอยู่ทันที
-- อุณหภูมิ: progress ในกรอบเพิ่ม 2 เท่าของเวลาจริง (ต้องอยู่ใน zone รวม 7.5 s หากไม่มีช่วงหลุด); นอกกรอบลด progress ครึ่งความเร็ว; ผ่อนผัน 300 ms หลังเปลี่ยนกรอบ; zone เปลี่ยนเป้าหมายทุก 1–2 s และเลื่อนเข้าหาเป้าหมายด้วยความเร็ว 32 ช่อง/s; pointer จาก potentiometer ไล่ตามเป้าหมายด้วยความเร็ว 180 ช่อง/s โดยกลับทิศ ADC; จบภายใน 45 s
-- คะแนนเต็ม 1000: เทสาร 400, กวน 300, อุณหภูมิ 300; fail = 0
-- คะแนนเท: ลดตามเปอร์เซ็นต์คลาดเคลื่อนของสารแต่ละชนิด
-- คะแนนกวน: hit 60, perfect เพิ่มอีก 40 ต่อครั้ง
-- คะแนนอุณหภูมิ: ผ่านได้ 200 บวกโบนัสเวลาไม่เกิน 100 (สำเร็จเร็วสุด 15 s ได้เต็ม)
-- Recipe และ PRNG เป็นข้อมูล/อัลกอริทึมใน Application; เวลาเริ่มของผู้เล่นช่วยเปลี่ยน seed ไม่ใช้ hardware RNG
+- Pour timeout 10 s ต่อ step; target ผิดเกิน 50% ถือว่า fail
+- Stir ต้องสะสม progress 30 s และทำ skill checks ให้ครบ; มี timeout 60 s; การสั่นสะสมงาน, ช่วงเงียบลดช้า
+- Heat progress เพิ่ม 2 เท่าขณะ pointer อยู่ใน zone; ผ่อนผัน 300 ms หลัง zone ย้าย; timeout 45 s
+- Titrate: endpoint ช่วง 15–25 mL, วาล์วสูงสุด 2 mL/s, หนึ่งหยด 0.05 mL, เกิน 5 หยด fail, timeout 90 s; เป็นค่าตั้งต้นสำหรับทดสอบและปรับความยากภายหลัง
+- คะแนนต่อ step เป็น provisional game balance ไม่ใช่เกณฑ์วัดทางเคมี; ใส่โบนัสเวลาใน TITRATE/HEAT ตาม implementation
 
-## งานถัดไปบนบอร์ดจริง
+## ขั้นตอนถัดไปบนบอร์ดจริง
 
-1. ตรวจ polarity ของปุ่มและ shock sensor กับ training shield; หาก shock meter ค้าง 0 หรือขึ้นเองให้ตรวจ output polarity/threshold แล้วจูน `BOARD_SHOCK_ACTIVE_LOW` และ debounce; ปิด SWO/trace และตรวจ `SB15 (SWO)` เป็น OFF หากใช้ PB3 เป็น input
-2. Flash ELF แล้วเปิด ST-LINK Virtual COM ที่ 115200 8N1 ตรวจหน้าจอเริ่มเกม
-3. ทดสอบ EXTI ทั้งสี่ปุ่ม, debounce, กดค้าง/ปล่อย และการยกเลิกด้วย PB5
-4. ทดสอบ ADC EOC interrupt ที่ PA4, EXTI2 ของ shock sensor ที่ PC2 และ buzzer output ที่ PC3; จูนการกรอง/ความไวตามการตอบสนองจริง
-5. ทดสอบ UART TX interrupt, buffer overflow/retry และ ANSI terminal
-6. จูนความยาก/คะแนนและรับ MISRA-C check sheet ของบริษัทเพื่อตรวจอย่างน้อย 22 rules
+1. ตรวจชนิด RGB module (common cathode/anode และมี resistor บนแผงหรือไม่) ก่อนจ่ายไฟ แล้วตั้ง `BOARD_RGB_COMMON_ANODE` ให้ตรง
+2. ต่อ R/G/B ไป PC6/PC7/PC8 และตรวจ shield ว่าไม่ได้ใช้ PC7/D9 หรือ header CN10-19 อยู่
+3. Flash `Debug/chem_mixing_game.elf`; ทดสอบลำดับสูตร, ปุ่ม/EXTI, pot/ADC, shake/buzzer และสี/ความสว่าง RGB
+4. จูน flow, timing, noise/debounce, endpoint curve, progress และคะแนนจากการทดลองจริง
+5. ขอ MISRA-C check sheet 22 rules จากผู้สอน/วิทยากรและตรวจโค้ดตามเอกสารนั้น; ยังไม่อ้างว่า compliant
 
-## ขอบเขตที่ต้องพูดให้ตรง
+## ข้อจำกัด
 
-Drivers ตั้งค่า register และเชื่อม ISR แล้ว แต่ยังไม่มีหลักฐานการ flash/ทดสอบทางไฟฟ้าบนบอร์ดจริง จึงยังไม่อ้างว่า peripheral ทำงานผ่านการทดลองแล้วหรือโค้ดผ่าน MISRA-C ไม่มีการสร้างค่า ADC ปลอมและไม่มี UART/ADC polling ใน target driver
+Endpoint/pH/สีเป็น simulation จาก lookup table; ไม่ได้วัดสารจริง. Target build ผ่าน แต่การเดินสายและการทำงานกับ Nucleo/shield/module จริงยังต้องยืนยัน. คะแนนและเวลาทั้งหมดเป็นค่าตั้งต้นสำหรับ play-test.
