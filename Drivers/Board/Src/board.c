@@ -20,6 +20,13 @@
 #define BOARD_ACTIVE_LOW             1U
 #define BOARD_SHOCK_ACTIVE_LOW       0U
 #define BOARD_AF_USART2              7U
+#define BOARD_AF_TIM3                2U
+#define BOARD_RGB_PORT               GPIOC
+#define BOARD_RGB_R_PIN              6U /* PC6 / TIM3_CH1 / CN10-4 */
+#define BOARD_RGB_G_PIN              7U /* PC7 / TIM3_CH2 / CN10-19 */
+#define BOARD_RGB_B_PIN              8U /* PC8 / TIM3_CH3 / CN10-2 */
+#define BOARD_RGB_PWM_PRESCALER      15U
+#define BOARD_RGB_PWM_PERIOD         1000U
 #define BOARD_QUEUE_SIZE             128U
 #define BOARD_TX_BUFFER_SIZE         2048U
 
@@ -239,6 +246,42 @@ static void configure_gpio(void)
     /* USART2 is the Nucleo ST-LINK virtual COM connection: PA2 TX, PA3 RX. */
     configure_alternate(GPIOA, 2U, BOARD_AF_USART2);
     configure_alternate(GPIOA, 3U, BOARD_AF_USART2);
+}
+
+static uint32_t rgb_compare(uint16_t duty)
+{
+    uint32_t clamped = (duty > BOARD_RGB_PWM_PERIOD)
+        ? BOARD_RGB_PWM_PERIOD : (uint32_t)duty;
+#if BOARD_RGB_COMMON_ANODE == 1U
+    return BOARD_RGB_PWM_PERIOD - clamped;
+#else
+    return clamped;
+#endif
+}
+
+static void configure_rgb_pwm(void)
+{
+    RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
+    (void)RCC->APB1ENR;
+    configure_alternate(BOARD_RGB_PORT, BOARD_RGB_R_PIN, BOARD_AF_TIM3);
+    configure_alternate(BOARD_RGB_PORT, BOARD_RGB_G_PIN, BOARD_AF_TIM3);
+    configure_alternate(BOARD_RGB_PORT, BOARD_RGB_B_PIN, BOARD_AF_TIM3);
+
+    TIM3->CR1 = 0U;
+    /* 16 MHz / (15 + 1) / (999 + 1) = 1 kHz; CCR spans 0..1000. */
+    TIM3->PSC = BOARD_RGB_PWM_PRESCALER;
+    TIM3->ARR = BOARD_RGB_PWM_PERIOD - 1U;
+    TIM3->CNT = 0U;
+    TIM3->CCMR1 = (6UL << TIM_CCMR1_OC1M_Pos) | TIM_CCMR1_OC1PE
+        | (6UL << TIM_CCMR1_OC2M_Pos) | TIM_CCMR1_OC2PE;
+    TIM3->CCMR2 = (6UL << TIM_CCMR2_OC3M_Pos) | TIM_CCMR2_OC3PE;
+    TIM3->CCER = TIM_CCER_CC1E | TIM_CCER_CC2E | TIM_CCER_CC3E;
+    TIM3->CCR1 = rgb_compare(0U);
+    TIM3->CCR2 = rgb_compare(0U);
+    TIM3->CCR3 = rgb_compare(0U);
+    TIM3->EGR = TIM_EGR_UG;
+    TIM3->SR = 0U;
+    TIM3->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
 }
 
 static void configure_adc(void)
@@ -463,11 +506,13 @@ bool Board_Init(void)
     configure_adc();
     configure_exti();
     configure_timer();
+    configure_rgb_pwm();
     configure_uart();
     board_ready = true;
     leave_critical(primask);
     Board_SetIndicators(false, false, false, false);
     Board_SetBuzzer(false);
+    Board_SetRgb(0U, 0U, 0U);
     return true;
 }
 
@@ -556,6 +601,13 @@ void Board_SetIndicators(bool playing, bool success, bool failure, bool cue)
 void Board_SetBuzzer(bool enabled)
 {
     GPIOC->BSRR = enabled ? BOARD_BUZZER : (BOARD_BUZZER << 16U);
+}
+
+void Board_SetRgb(uint16_t red, uint16_t green, uint16_t blue)
+{
+    TIM3->CCR1 = rgb_compare(red);
+    TIM3->CCR2 = rgb_compare(green);
+    TIM3->CCR3 = rgb_compare(blue);
 }
 
 void Board_EXTI2_IRQHandler(void) { process_exti(1UL << 2U); }
@@ -648,5 +700,11 @@ void Board_SetIndicators(bool playing, bool success, bool failure, bool cue)
     (void)cue;
 }
 void Board_SetBuzzer(bool enabled) { (void)enabled; }
+void Board_SetRgb(uint16_t red, uint16_t green, uint16_t blue)
+{
+    (void)red;
+    (void)green;
+    (void)blue;
+}
 
 #endif

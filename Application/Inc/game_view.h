@@ -2,7 +2,7 @@
 #define GAME_VIEW_H
 #include <stddef.h>
 #include "game.h"
-#define GAME_VIEW_CAPACITY 1024U
+#define GAME_VIEW_CAPACITY 2048U
 /* Format() draws the full ANSI dashboard; FormatLive() redraws only changing
  * rows and assumes the full dashboard has already been sent to the terminal.
  */

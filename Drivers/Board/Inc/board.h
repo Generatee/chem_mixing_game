@@ -4,6 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Default RGB module wiring is common-cathode. Set to 1 for common-anode. */
+#ifndef BOARD_RGB_COMMON_ANODE
+#define BOARD_RGB_COMMON_ANODE 0U
+#endif
+
 /* Hardware boundary. This header deliberately knows nothing about Game. */
 typedef enum {
     BOARD_BUTTON_NONE = 0,
@@ -44,6 +49,8 @@ bool Board_TryWrite(const char *data, size_t length);
 /* Set board indicators and active-high buzzer output from current game state. */
 void Board_SetIndicators(bool playing, bool success, bool failure, bool cue);
 void Board_SetBuzzer(bool enabled);
+/* RGB PWM duty values are normalized to 0..1000. */
+void Board_SetRgb(uint16_t red, uint16_t green, uint16_t blue);
 
 /* Called by the vector-table handlers in Core/Src/stm32f4xx_it.c. */
 void Board_EXTI3_IRQHandler(void);

@@ -24,6 +24,7 @@ int main(void)
              */
             GameInput input;
             GameState previous = game.state;
+            uint8_t previous_step = game.step_index;
             input.now_ms = sample.timestamp_ms;
             input.button_id = GAME_BUTTON_ID_NONE;
             input.adc = sample.adc;
@@ -45,10 +46,16 @@ int main(void)
                 (game.state == GAME_RESULT) && (game.failure == GAME_FAIL_NONE),
                 (game.state == GAME_RESULT) && (game.failure != GAME_FAIL_NONE), game.cue_active);
             Board_SetBuzzer(game.cue_active);
+            {
+                GameOutput output;
+                Game_GetOutput(&game, &output);
+                Board_SetRgb(output.red, output.green, output.blue);
+            }
             /* State changes get a clean full redraw; otherwise animate only
              * changing rows every 50 ms to keep UART traffic bounded.
              */
-            pending_frame = pending_frame || (previous != game.state);
+            pending_frame = pending_frame || (previous != game.state)
+                || (previous_step != game.step_index);
             if (pending_frame || (GameView_IsLive(&game)
                 && ((sample.timestamp_ms - last_frame_ms) >= 50U))) {
                 size_t size = pending_frame
