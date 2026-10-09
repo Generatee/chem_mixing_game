@@ -26,12 +26,27 @@ Application ไม่ include `stm32f4xx.h`; ตัวอ่านสูตร d
 |---|---|
 | Azure | POUR A → POUR B → STIR NORMAL → HEAT SMOOTH |
 | Amber | POUR A → STIR REVERSE → POUR B แบบหนืด → HEAT DART |
-| Jade | POUR A → TITRATE → STIR NO CUE |
+| Jade | POUR A → TITRATE → STIR NORMAL |
 | Violet | POUR A → TITRATE → HEAT FAST → STIR DOUBLE |
+
+ชื่อ Azure/Amber/Jade/Violet ยังเป็นรหัสสูตรเดิม แต่หน้าจอแสดงชื่อสารจริงประกอบ โดย A/B เป็นชื่อเฉพาะของแต่ละสูตร:
+
+| สูตร | สารที่เตรียมในเกม | A | B | สารที่หยดใน TITRATE |
+|---|---|---|---|---|
+| Azure | สารละลายคอปเปอร์(II)ซัลเฟต | น้ำกลั่น | คอปเปอร์(II)ซัลเฟต (CuSO₄·5H₂O) | — |
+| Amber | สารละลายกลีเซอรอลในน้ำ | น้ำกลั่น | กลีเซอรอล (C₃H₈O₃) | — |
+| Jade | สารละลายโซเดียมคลอไรด์ | สารละลาย HCl เจือจาง | — | สารละลาย NaOH |
+| Violet | สารละลายโพแทสเซียมคลอไรด์ | สารละลาย HCl เจือจาง | — | สารละลาย KOH |
+
+การเลือกชื่อนี้อิงการละลายคอปเปอร์(II)ซัลเฟตในน้ำและการช่วยละลายด้วยความร้อน ([Oregon State NPIC](https://npic.orst.edu/factsheets/archive/cuso4tech.html)), ความหนืดของกลีเซอรอลที่เข้ากับ B ไหลช้ากว่า ([RPI](https://cefpac.rpi.edu/facilities/glycerinwater-tunnel)), และการไทเทรต HCl ด้วย NaOH หรือ KOH ซึ่งให้ NaCl หรือ KCl ตามลำดับ ([Harper College](https://dept.harpercollege.edu/chemistry/chm/100/dgodambe/thedisk/labtech/titrate.htm), [UT Austin](https://ch302.cm.utexas.edu/chemEQ/neutralizations/)). สีชมพูใน TITRATE เป็นสีของ indicator จำลอง ไม่ใช่สีของ NaCl/KCl; ชื่อสีของรหัสสูตรไม่ใช่สีผลิตภัณฑ์จริง ปริมาณ อัตราไหล และอุณหภูมิในเกมไม่ได้ระบุความเข้มข้นหรือเป็นขั้นตอนทดลองจริง
 
 ข้อมูลแต่ละขั้นอยู่ใน recipe table และรองรับได้สูงสุด 6 ขั้น สูตรสุ่มทุกครั้งที่เริ่มรอบ; เป้าหมาย POUR สุ่ม ±20% จากค่าฐาน คะแนนของแต่ละขั้นอยู่ในช่วง 0–1000 และคะแนนรอบสำเร็จเป็นค่าเฉลี่ยขั้นทั้งหมด ขั้นที่ fail หรือกด CANCEL ทำให้รอบได้ 0 คะแนน
 
-TITRATE ใช้หน่วย 0.01 mL; endpoint สุ่มในช่วงสูตร (ปัจจุบัน 15–25 mL) แต่ UI เปิดเผยช่วงเท่านั้น ต้องปิดวาล์วด้วย potentiometer ก่อนเริ่ม จากนั้น pot ควบคุมอัตราไหล 0–2 mL/s, POUR เติม 0.05 mL, shock sensor จำลองการเขย่า และ SKILL ยืนยัน endpoint โมเดลกรดแก่–เบสแก่เป็น lookup table 20 จุดพร้อม integer interpolation; เป็นโมเดลเกมเพื่อการเรียน ไม่ใช่ค่าทดลองหรือเครื่องวัด pH
+STIR ต้องเจอ skill check อย่างน้อย 3 ครั้ง และระบบยังสุ่ม check ใหม่หลังจบครั้งก่อน 1–2 วินาทีระหว่างที่ progress ไม่เต็ม จำนวนครั้งจริงจึงมากกว่า 3 ได้ คะแนนใช้สัดส่วน hit/perfect จาก check ทั้งหมดที่เกิดขึ้น และหน้าจอแสดง `Checks 4 (min 3)` เมื่อตรวจไปแล้ว 4 ครั้ง ใน DOUBLE โซนที่กดโดนจะหายไปทันที อีกโซนยังอยู่ให้กดต่อ การสุ่ม zone เว้น 13 ช่องจากฝั่งที่ pointer เริ่มวิ่งเสมอ: NORMAL เว้นซ้าย, REVERSE เว้นขวา เพื่อให้มีเวลากดหลัง zone ปรากฏประมาณ 0.5 วินาทีขึ้นไป
+
+HEAT FAST ของสูตร Violet เคลื่อน zone 60 ช่อง/วินาที เปลี่ยนเป้าหมายทุก 1.1–1.6 วินาที ใช้ zone กว้าง 11 ช่อง และผ่อนผัน 0.5 วินาทีหลังเปลี่ยนเป้าหมาย HEAT DART ของ Amber เพิ่ม progress เมื่ออยู่ใน zone ที่ 1.75 หน่วย/ms แทน 2 หน่วย/ms (ช้าลง 12.5%) โดยการเคลื่อน zone ยังเหมือนเดิม ส่วน HEAT SMOOTH และ FAST ใช้อัตราเดิม
+
+TITRATE ใช้หน่วย 0.01 mL ภายในเกม; endpoint สุ่มเป็นจำนวนเต็ม 6–10 mL แต่ไม่แสดงปริมาตร เป้าหมาย หรือ progress บน terminal ให้ดูสีที่ RGB LED แทน กด PB3 (POUR) ค้างเพื่อหยดสารจำลอง 0.20 mL ทุก 100 ms; ปล่อยเพื่อหยุด จึงใช้เวลากดรวมประมาณ 3–5 วินาทีถึงจุดยุติ เขย่า shock sensor ให้สีชมพูวาบค่อย ๆ จางเร็วขึ้น และกด PB4 (SKILL) เพื่อยืนยัน สีชมพูอ่อนหลังเขย่าแสดงว่าใกล้จุดยุติ; ถ้าเติมเกินมาก สีชมพูเข้มจะคงอยู่ TITRATE ไม่มีเวลาจำกัดหรือโบนัสเวลา จึงพักดูสีและเขย่าได้นานเท่าที่ต้องการ กดยืนยันก่อนถึง endpoint หรือเติมเกิน 5 หยดหลัง endpoint จะ fail; ตรง endpoint หรือเกินหนึ่งหยดได้คะแนนเต็มของขั้นนี้ Potentiometer ใช้ใน HEAT เท่านั้น โมเดลกรดแก่–เบสแก่เป็น lookup table 20 จุดพร้อม integer interpolation และปรับสเกลหลัง endpoint ให้เกินหนึ่งหยดยังเป็นชมพูอ่อนที่เขย่าให้สีวาบจางได้; ปริมาตรต่อหยดเป็นสเกลเกม ไม่ใช่ขนาดหยดจริงหรือค่าทดลอง
 
 ## Pin map
 
@@ -64,7 +79,7 @@ TIM2 เป็นฐานเวลา 1 ms; TIM3 ใช้ PWM ทั้งส�
 
 `Drivers/Board/Inc/board.h` ตั้ง `BOARD_RGB_COMMON_ANODE` เป็น `0U` โดยปริยาย (common cathode); สำหรับ common anode เปลี่ยนเป็น `1U`, แล้ว driver กลับค่า PWM duty ให้ ช่อง R/G/B ต้องมีตัวต้านทานจำกัดกระแสแยกกันถ้าเป็น LED เปล่า: ใช้ประมาณ 220–330 Ω ต่อสี; ถ้าโมดูลมีตัวต้านทานบนแผงอยู่แล้ว ไม่ต้องใส่ซ้ำ ตรวจสกรีน `GND`/`VCC` หรือใช้ diode-test ของ multimeter ยืนยัน common pin ก่อนจ่ายไฟ เพราะยังไม่ได้ตรวจรุ่นโมดูลจริง
 
-RGB แสดงสีผสม A:B ระหว่างเท, สี indicator/flash ระหว่าง TITRATE, สีส้มเมื่ออยู่นอก heat zone ต่อเนื่องอย่างน้อย 2 s, สีประจำสูตรเมื่อสำเร็จ และสีแดงเมื่อ fail ตัวอย่างสีสำเร็จคือ Azure ฟ้า, Amber ส้ม, Jade เขียว และ Violet ม่วง
+RGB LED ใช้แสดงสี indicator และสีชมพูวาบเฉพาะขั้น TITRATE เท่านั้น; เมื่ออยู่ขั้นอื่นหรือหน้าผลลัพธ์ RGB จะดับ LED บนบอร์ดแสดงสถานะแทน: น้ำเงินเมื่อกำลังเล่น, เหลืองเมื่อมี cue, เขียวเมื่อสำเร็จ และแดงเมื่อแพ้หรือคิวอินพุตล้น
 
 PC6/PC7/PC8 ไม่ได้ถูกใช้โดย driver ปัจจุบัน และไม่ชนกับปุ่ม, LED, pot, UART, shock sensor หรือ buzzer ที่ระบุด้านบน อย่างไรก็ตาม PC7 ยังเป็น Arduino D9 ด้วย จึงต้องตรวจ pin map/schematic ของ shield ที่เสียบอยู่และอุปกรณ์ภายนอกก่อนต่อสาย; shield ของรายวิชายังไม่ได้ยืนยันว่าใช้ D9 หรือ CN10-19 หรือไม่
 
@@ -72,7 +87,7 @@ PC6/PC7/PC8 ไม่ได้ถูกใช้โดย driver ปัจจุ
 
 ## หน้าจอและ UART
 
-หน้าจอวาด checklist ของสูตรเต็มเมื่อเปลี่ยน state หรือ step; live update เขียนทับเฉพาะแถวที่เคลื่อนไหวทุก 50 ms รายการ live frame ถูกจำกัดไม่เกิน 483 bytes ตาม test เพื่อไม่เพิ่มภาระ UART จากขนาดเฟรมเดิม TITRATE แสดงปริมาตร วาล์ว ข้อความ `CLOSE STOPCOCK` และ swatch สี ANSI truecolor
+หน้าจอวาด checklist ของสูตรเต็มเมื่อเปลี่ยน state หรือ step; live update เขียนทับเฉพาะแถวที่เคลื่อนไหวทุก 50 ms รายการ live frame ถูกจำกัดไม่เกิน 483 bytes ตาม test เพื่อไม่เพิ่มภาระ UART จากขนาดเฟรมเดิม TITRATE แสดงเพียงคำสั่งและระดับการเขย่า โดยเว้นแถว progress/zone/pointer ว่างและให้ดูสีจาก RGB LED จริง
 
 เปิด terminal ที่รองรับ ANSI/VT100 และตั้ง 115200 baud, 8N1, ปิด software flow control ตัวอย่างบน iTerm2:
 
@@ -87,7 +102,7 @@ make test
 make demo
 ```
 
-`make test` ตรวจสูตรทุกแบบ, step score, STIR/HEAT variants, TITRATE endpoint/หยดเกิน/ปิดวาล์วก่อนเริ่ม, pH monotonicity, output/UI และขนาด live UART frame `make demo` เป็น host simulation เท่านั้น
+`make test` ตรวจสูตรทุกแบบ, step score, STIR ขั้นต่ำ 3 checks ที่ยังเกิดครั้งที่ 4 ได้และนับคะแนนตามจำนวนจริง รวม zone ที่ไม่ชิดฝั่งเริ่ม pointer ใน NORMAL/REVERSE, HEAT variants รวม HEAT FAST ที่ตาม zone ช้า 200 ms ใน 16 รอบสุ่ม, TITRATE แบบกดค้าง/หยดเกิน/พักนานเกิน 90 วินาทีได้/ADC ไม่ทำให้ไหล/การเขย่าทำให้ RGB จาง, pH monotonicity, output/UI และขนาด live UART frame `make demo` เป็น host simulation เท่านั้น
 
 Firmware target สร้างด้วย STM32CubeIDE project build (`make -C Debug all` เมื่อ ARM GCC อยู่ใน PATH) Host build ใช้ stub `Board_Init()` ที่คืน false โดยตั้งใจ เกมไม่ได้ทดสอบบนบอร์ดจริงจนกว่าจะ flash และตรวจ polarity/สาย/อัตรา PWM ด้วยอุปกรณ์
 
