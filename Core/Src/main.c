@@ -25,6 +25,7 @@ int main(void)
             GameInput input;
             GameState previous = game.state;
             uint8_t previous_step = game.step_index;
+            uint8_t previous_double_hit_mask = game.double_hit_mask;
             input.now_ms = sample.timestamp_ms;
             input.button_id = GAME_BUTTON_ID_NONE;
             input.adc = sample.adc;
@@ -56,8 +57,12 @@ int main(void)
              */
             pending_frame = pending_frame || (previous != game.state)
                 || (previous_step != game.step_index);
+            /* Show the first DOUBLE hit immediately, without waiting for
+             * the next regular 50 ms live frame. */
             if (pending_frame || (GameView_IsLive(&game)
-                && ((sample.timestamp_ms - last_frame_ms) >= 50U))) {
+                && (((sample.timestamp_ms - last_frame_ms) >= 50U)
+                    || ((game.state == GAME_STIR) && (game.zone_count > 1U)
+                        && (previous_double_hit_mask != game.double_hit_mask))))) {
                 size_t size = pending_frame
                     ? GameView_Format(&game, frame, sizeof(frame))
                     : GameView_FormatLive(&game, frame, sizeof(frame));
