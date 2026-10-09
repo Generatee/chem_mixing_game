@@ -11,7 +11,6 @@
 #define VIEW_ROW_SHAKE 19U
 #define VIEW_ROW_SKILLS 20U
 #define VIEW_ROW_CURSOR 23U
-#define VIEW_TITRATE_MAX_RATE 200U
 
 static const char shake_bars[] = "||||";
 
@@ -24,7 +23,7 @@ static const char *state_text(const Game *g)
     case GAME_POURING: return "Pouring - release POUR to lock the amount";
     case GAME_STIR: return "Stir - shake the bottle and hit the skill zones";
     case GAME_HEAT: return "Heat - turn the potentiometer to follow the moving zone";
-    case GAME_TITRATE: return "Titration - add drops, shake, then confirm the endpoint";
+    case GAME_TITRATE: return "Titration - hold POUR, shake to mix, watch RGB, press SKILL";
     case GAME_RESULT: return "Round complete - press START for another";
     default: return "Unknown state";
     }
@@ -35,7 +34,6 @@ static const char *stir_pattern_text(GameStirPattern pattern)
     switch (pattern) {
     case GAME_STIR_NORMAL: return "NORMAL";
     case GAME_STIR_REVERSE: return "REVERSE";
-    case GAME_STIR_NO_CUE: return "NO CUE";
     case GAME_STIR_DOUBLE: return "DOUBLE";
     default: return "?";
     }
@@ -51,31 +49,34 @@ static const char *heat_pattern_text(GameHeatPattern pattern)
     }
 }
 
-static size_t format_step_description(const GameStep *step, char *buffer, size_t capacity)
+static size_t format_step_description(const GameRecipe *recipe, const GameStep *step,
+    char *buffer, size_t capacity)
 {
     int n;
     switch (step->type) {
-    case GAME_STEP_POUR:
-        n = snprintf(buffer, capacity, "POUR %c  ~%lu.%03lu g  flow %u mg/ms",
+    case GAME_STEP_POUR: {
+        const char *name = (step->config.pour.ingredient < 2U)
+            ? recipe->ingredient_names[step->config.pour.ingredient] : NULL;
+        n = snprintf(buffer, capacity, "POUR %c %s  ~%lu.%03lu g  flow %u mg/ms",
             (char)('A' + step->config.pour.ingredient),
+            (name != NULL) ? name : "?",
             (unsigned long)(step->config.pour.target_mg / 1000U),
             (unsigned long)(step->config.pour.target_mg % 1000U),
             (unsigned int)step->config.pour.flow_mg_per_ms);
         break;
+    }
     case GAME_STEP_STIR:
-        n = snprintf(buffer, capacity, "STIR %s  %u checks",
+        n = snprintf(buffer, capacity, "STIR %s  min %u checks",
             stir_pattern_text(step->config.stir.pattern),
-            (unsigned int)step->config.stir.skill_checks);
+            (unsigned int)((step->config.stir.skill_checks < GAME_STIR_MIN_CHECKS)
+                ? GAME_STIR_MIN_CHECKS : step->config.stir.skill_checks));
         break;
     case GAME_STEP_HEAT:
         n = snprintf(buffer, capacity, "HEAT %s", heat_pattern_text(step->config.heat.pattern));
         break;
     case GAME_STEP_TITRATE:
-        n = snprintf(buffer, capacity, "TITRATE endpoint window %u.%02u-%u.%02u mL",
-            (unsigned int)(step->config.titrate.endpoint_min_centi_ml / 100U),
-            (unsigned int)(step->config.titrate.endpoint_min_centi_ml % 100U),
-            (unsigned int)(step->config.titrate.endpoint_max_centi_ml / 100U),
-            (unsigned int)(step->config.titrate.endpoint_max_centi_ml % 100U));
+        n = snprintf(buffer, capacity, "TITRATE with %s  hold POUR, watch RGB, then SKILL",
+            (recipe->titrant_name != NULL) ? recipe->titrant_name : "titrant");
         break;
     default:
         n = snprintf(buffer, capacity, "Unknown step");
@@ -88,14 +89,6 @@ static bool is_pour_state(GameState state)
 {
     return (state == GAME_WAIT_RELEASE) || (state == GAME_POUR_READY)
         || (state == GAME_POURING);
-}
-
-static uint32_t skill_delay(const Game *g)
-{
-    const GameStep *step = Game_GetCurrentStep(g);
-    return ((step->type == GAME_STEP_STIR)
-            && (step->config.stir.pattern == GAME_STIR_NO_CUE))
-        ? 0U : GAME_SKILL_START_DELAY_MS;
 }
 
 static void mark_zone(char *zone, uint32_t start, uint32_t width)
@@ -129,7 +122,7 @@ static void build_tracks(const Game *g, char *progress, char *zone, char *pointe
     if (g->state == GAME_HEAT) {
         show_zone = true;
     } else if ((g->state == GAME_STIR) && g->check_active
-        && ((g->stage_ms - g->check_start_ms) >= skill_delay(g))) {
+        && ((g->stage_ms - g->check_start_ms) >= GAME_SKILL_START_DELAY_MS)) {
         show_zone = true;
     }
 
@@ -139,8 +132,13 @@ static void build_tracks(const Game *g, char *progress, char *zone, char *pointe
         pointer[i] = (show_zone && (i == g->pointer)) ? '^' : ' ';
     }
     if (show_zone) {
-        mark_zone(zone, g->zone_start, g->zone_width);
-        if ((g->state == GAME_STIR) && (g->zone_count > 1U)) {
+        /* A hit DOUBLE zone disappears while the other remains available. */
+        if ((g->state != GAME_STIR) || (g->zone_count <= 1U)
+            || ((g->double_hit_mask & 1U) == 0U)) {
+            mark_zone(zone, g->zone_start, g->zone_width);
+        }
+        if ((g->state == GAME_STIR) && (g->zone_count > 1U)
+            && ((g->double_hit_mask & 2U) == 0U)) {
             mark_zone(zone, g->zone2_start, g->zone2_width);
         }
     }
@@ -184,32 +182,18 @@ static size_t format_detail(const Game *g, char *buffer, size_t capacity)
     if (g->state == GAME_RESULT) {
         n = snprintf(buffer, capacity, "Round complete; press START to continue");
     } else if (g->state == GAME_TITRATE) {
-        uint32_t red = 255U;
-        uint32_t green = 255U;
-        uint32_t blue = 255U;
-        GameIndicatorColor color = g->indicator_color;
-        if (g->titrate_flash_ms > 0U) {
-            color = (g->titrate_volume_centi_ml >= g->titrate_endpoint_centi_ml)
-                ? GAME_INDICATOR_DARK_PINK : GAME_INDICATOR_LIGHT_PINK;
-        }
-        if (color == GAME_INDICATOR_LIGHT_PINK) { green = 160U; blue = 190U; }
-        else if (color == GAME_INDICATOR_DARK_PINK) { green = 30U; blue = 110U; }
-        n = snprintf(buffer, capacity,
-            "BURETTE %lu.%02lu mL | VALVE %3u%% | %s | IND \033[48;2;%lu;%lu;%lum  \033[0m",
-            (unsigned long)(g->titrate_volume_centi_ml / 100U),
-            (unsigned long)(g->titrate_volume_centi_ml % 100U),
-            (unsigned int)(((uint32_t)g->titrate_flow_rate * 100U)
-                / VIEW_TITRATE_MAX_RATE),
-            g->titrate_armed ? "ARMED" : "CLOSE STOPCOCK",
-            (unsigned long)red, (unsigned long)green, (unsigned long)blue);
+        n = snprintf(buffer, capacity, "Add %s with POUR | shake | RGB color | SKILL confirms",
+            Game_GetRecipe(g)->titrant_name);
     } else if (g->state == GAME_STIR) {
         n = snprintf(buffer, capacity, "SHAKE to build progress | press SKILL on # (perfect on x)");
     } else if (g->state == GAME_HEAT) {
         n = snprintf(buffer, capacity, "Turn potentiometer to follow the moving zone");
     } else if (is_pour_state(g->state)) {
         const GameStep *step = Game_GetCurrentStep(g);
-        n = snprintf(buffer, capacity, "Pour %c at %u mg/ms; release POUR once to confirm",
-            (char)('A' + g->ingredient), (unsigned int)step->config.pour.flow_mg_per_ms);
+        const GameRecipe *recipe = Game_GetRecipe(g);
+        n = snprintf(buffer, capacity, "Pour %c %s at %u mg/ms; release POUR to confirm",
+            (char)('A' + g->ingredient), recipe->ingredient_names[g->ingredient],
+            (unsigned int)step->config.pour.flow_mg_per_ms);
     } else {
         n = snprintf(buffer, capacity, "Waiting for START");
     }
@@ -222,7 +206,8 @@ static uint32_t recipe_skill_check_total(const GameRecipe *recipe)
     uint32_t i;
     for (i = 0U; i < recipe->step_count; ++i) {
         if (recipe->steps[i].type == GAME_STEP_STIR) {
-            total += recipe->steps[i].config.stir.skill_checks;
+            uint8_t checks = recipe->steps[i].config.stir.skill_checks;
+            total += (checks < GAME_STIR_MIN_CHECKS) ? GAME_STIR_MIN_CHECKS : checks;
         }
     }
     return total;
@@ -274,17 +259,20 @@ size_t GameView_Format(const Game *g, char *buffer, size_t capacity)
     shown_hits = (g->state == GAME_STIR) ? g->step_hits : g->hits;
     shown_perfects = (g->state == GAME_STIR) ? g->step_perfects : g->perfects;
 
-    build_tracks(g, progress, zone, pointer, &percent, &filled, &target);
-    if (format_progress_line(g, progress, percent, filled, target,
-            progress_line, sizeof(progress_line)) == 0U) { return 0U; }
+    if (g->state != GAME_TITRATE) {
+        build_tracks(g, progress, zone, pointer, &percent, &filled, &target);
+        if (format_progress_line(g, progress, percent, filled, target,
+                progress_line, sizeof(progress_line)) == 0U) { return 0U; }
+    }
     append_line(buffer, capacity, &used, "\033[0m\033[2J\033[H\033[1;36m============================================================\033[0m");
-    append_line(buffer, capacity, &used, "\033[1;36m              CHEMICAL MIXING CHALLENGE\033[0m");
+    append_line(buffer, capacity, &used, "\033[1;36m              CHEMICAL MIXING GAME\033[0m");
     append_line(buffer, capacity, &used, "\033[1;36m============================================================\033[0m");
     n = snprintf(line, sizeof(line), "\033[1;33mPHASE\033[0m   %s", state_text(g));
     if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
     append_line(buffer, capacity, &used, line);
-    n = snprintf(line, sizeof(line), "\033[1;37mRECIPE\033[0m  %s  |  STEP %u/%u",
-        recipe->name, (unsigned int)((g->step_index < recipe->step_count) ? (g->step_index + 1U) : g->step_index),
+    n = snprintf(line, sizeof(line), "\033[1;37mRECIPE\033[0m  %s: %s  |  STEP %u/%u",
+        recipe->name, recipe->product_name,
+        (unsigned int)((g->step_index < recipe->step_count) ? (g->step_index + 1U) : g->step_index),
         (unsigned int)recipe->step_count);
     if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
     append_line(buffer, capacity, &used, line);
@@ -296,7 +284,7 @@ size_t GameView_Format(const Game *g, char *buffer, size_t capacity)
                 : ((i == g->step_index) && (g->state != GAME_RESULT) ? "\033[1;33m[>]\033[0m"
                     : ((i == g->step_index) && (g->state == GAME_RESULT)
                         && (g->failure != GAME_FAIL_NONE) ? "\033[1;31m[!]\033[0m" : "[ ]"));
-            if (format_step_description(step, line, sizeof(line)) == 0U) { return 0U; }
+            if (format_step_description(recipe, step, line, sizeof(line)) == 0U) { return 0U; }
             {
                 char rendered[224];
                 n = snprintf(rendered, sizeof(rendered), " %02lu %s %s",
@@ -309,31 +297,52 @@ size_t GameView_Format(const Game *g, char *buffer, size_t capacity)
         }
     }
 
-    n = snprintf(line, sizeof(line), "\033[1;37mTARGET\033[0m  A %lu.%03lu g  |  B %lu.%03lu g",
-        (unsigned long)(g->target_mg[0] / 1000U), (unsigned long)(g->target_mg[0] % 1000U),
-        (unsigned long)(g->target_mg[1] / 1000U), (unsigned long)(g->target_mg[1] % 1000U));
+    if (recipe->ingredient_names[1] != NULL) {
+        n = snprintf(line, sizeof(line),
+            "\033[1;37mTARGET\033[0m  A %s %lu.%03lu g | B %s %lu.%03lu g",
+            recipe->ingredient_names[0],
+            (unsigned long)(g->target_mg[0] / 1000U), (unsigned long)(g->target_mg[0] % 1000U),
+            recipe->ingredient_names[1],
+            (unsigned long)(g->target_mg[1] / 1000U), (unsigned long)(g->target_mg[1] % 1000U));
+    } else {
+        n = snprintf(line, sizeof(line), "\033[1;37mTARGET\033[0m  A %s %lu.%03lu g | TITRANT %s",
+            recipe->ingredient_names[0],
+            (unsigned long)(g->target_mg[0] / 1000U), (unsigned long)(g->target_mg[0] % 1000U),
+            recipe->titrant_name);
+    }
     if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
     append_line(buffer, capacity, &used, line);
-    n = snprintf(line, sizeof(line), "\033[1;37mAMOUNT\033[0m  A %lu.%03lu g  |  B %lu.%03lu g",
-        (unsigned long)(g->poured_mg[0] / 1000U), (unsigned long)(g->poured_mg[0] % 1000U),
-        (unsigned long)(g->poured_mg[1] / 1000U), (unsigned long)(g->poured_mg[1] % 1000U));
+    if (recipe->ingredient_names[1] != NULL) {
+        n = snprintf(line, sizeof(line), "\033[1;37mAMOUNT\033[0m  A %lu.%03lu g  |  B %lu.%03lu g",
+            (unsigned long)(g->poured_mg[0] / 1000U), (unsigned long)(g->poured_mg[0] % 1000U),
+            (unsigned long)(g->poured_mg[1] / 1000U), (unsigned long)(g->poured_mg[1] % 1000U));
+    } else {
+        n = snprintf(line, sizeof(line), "\033[1;37mAMOUNT\033[0m  A %lu.%03lu g",
+            (unsigned long)(g->poured_mg[0] / 1000U), (unsigned long)(g->poured_mg[0] % 1000U));
+    }
     if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
     append_line(buffer, capacity, &used, line);
     if (format_detail(g, line, sizeof(line)) == 0U) { return 0U; }
     append_line(buffer, capacity, &used, line);
-    append_line(buffer, capacity, &used, progress_line);
-    n = snprintf(line, sizeof(line), "ZONE    [\033[1;33m%s\033[0m]", zone);
-    if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
-    append_line(buffer, capacity, &used, line);
-    n = snprintf(line, sizeof(line), "POINTER [\033[1;36m%s\033[0m]", pointer);
-    if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
-    append_line(buffer, capacity, &used, line);
+    if (g->state == GAME_TITRATE) {
+        append_line(buffer, capacity, &used, "");
+        append_line(buffer, capacity, &used, "");
+        append_line(buffer, capacity, &used, "");
+    } else {
+        append_line(buffer, capacity, &used, progress_line);
+        n = snprintf(line, sizeof(line), "ZONE    [\033[1;33m%s\033[0m]", zone);
+        if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
+        append_line(buffer, capacity, &used, line);
+        n = snprintf(line, sizeof(line), "POINTER [\033[1;36m%s\033[0m]", pointer);
+        if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
+        append_line(buffer, capacity, &used, line);
+    }
     n = snprintf(line, sizeof(line), "SHAKE   [\033[1;32m%.*s\033[2;37m%.*s\033[0m] %u/4",
         (int)shake_level, shake_bars, (int)(4U - shake_level), shake_bars + shake_level,
         (unsigned int)shake_level);
     if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
     append_line(buffer, capacity, &used, line);
-    n = snprintf(line, sizeof(line), "SKILLS  Checks %u/%u | Hits %u | Perfect %u | Cue %s",
+    n = snprintf(line, sizeof(line), "SKILLS  Checks %u (min %u) | Hits %u | Perfect %u | Cue %s",
         (unsigned int)shown_checks, (unsigned int)shown_check_total,
         (unsigned int)shown_hits, (unsigned int)shown_perfects, g->cue_active ? "BEEP" : "-");
     if (n < 0 || (size_t)n >= sizeof(line)) { return 0U; }
@@ -378,34 +387,38 @@ size_t GameView_FormatLive(const Game *g, char *buffer, size_t capacity)
         : recipe_skill_check_total(recipe);
     shown_hits = (g->state == GAME_STIR) ? g->step_hits : g->hits;
     shown_perfects = (g->state == GAME_STIR) ? g->step_perfects : g->perfects;
+    if (g->state == GAME_TITRATE) {
+        n = snprintf(detail, sizeof(detail), "SHAKE   [\033[1;32m%.*s\033[2;37m%.*s\033[0m] %u/4",
+            (int)shake_level, shake_bars, (int)(4U - shake_level), shake_bars + shake_level,
+            (unsigned int)shake_level);
+        if ((n < 0) || ((size_t)n >= sizeof(detail))) { return 0U; }
+        n = snprintf(buffer, capacity, "\033[%u;1H\033[2K%s\r\n\033[%u;1H",
+            VIEW_ROW_SHAKE, detail, VIEW_ROW_CURSOR);
+        return ((n < 0) || ((size_t)n >= capacity)) ? 0U : (size_t)n;
+    }
     build_tracks(g, progress, zone, pointer, &percent, &filled, &target);
     if (format_progress_line(g, progress, percent, filled, target,
             progress_line, sizeof(progress_line)) == 0U) { return 0U; }
 
     if (is_pour_state(g->state)) {
-        n = snprintf(buffer, capacity,
-            "\033[%u;1H\033[2K\033[1;37mAMOUNT\033[0m A %lu.%03lu g | B %lu.%03lu g\r\n"
-            "\033[%u;1H\033[2K%s\r\n\033[%u;1H",
-            VIEW_ROW_AMOUNT,
-            (unsigned long)(g->poured_mg[0] / 1000U), (unsigned long)(g->poured_mg[0] % 1000U),
-            (unsigned long)(g->poured_mg[1] / 1000U), (unsigned long)(g->poured_mg[1] % 1000U),
-            VIEW_ROW_PROGRESS, progress_line, VIEW_ROW_CURSOR);
+        if (recipe->ingredient_names[1] != NULL) {
+            n = snprintf(buffer, capacity,
+                "\033[%u;1H\033[2K\033[1;37mAMOUNT\033[0m A %lu.%03lu g | B %lu.%03lu g\r\n"
+                "\033[%u;1H\033[2K%s\r\n\033[%u;1H",
+                VIEW_ROW_AMOUNT,
+                (unsigned long)(g->poured_mg[0] / 1000U), (unsigned long)(g->poured_mg[0] % 1000U),
+                (unsigned long)(g->poured_mg[1] / 1000U), (unsigned long)(g->poured_mg[1] % 1000U),
+                VIEW_ROW_PROGRESS, progress_line, VIEW_ROW_CURSOR);
+        } else {
+            n = snprintf(buffer, capacity,
+                "\033[%u;1H\033[2K\033[1;37mAMOUNT\033[0m A %lu.%03lu g\r\n"
+                "\033[%u;1H\033[2K%s\r\n\033[%u;1H",
+                VIEW_ROW_AMOUNT,
+                (unsigned long)(g->poured_mg[0] / 1000U), (unsigned long)(g->poured_mg[0] % 1000U),
+                VIEW_ROW_PROGRESS, progress_line, VIEW_ROW_CURSOR);
+        }
         return ((n < 0) || ((size_t)n >= capacity)) ? 0U : (size_t)n;
     }
-    if (g->state == GAME_TITRATE) {
-        if (format_detail(g, detail, sizeof(detail)) == 0U) { return 0U; }
-        n = snprintf(zone, sizeof(zone), "SHAKE   [\033[1;32m%.*s\033[2;37m%.*s\033[0m] %u/4",
-            (int)shake_level, shake_bars, (int)(4U - shake_level), shake_bars + shake_level,
-            (unsigned int)shake_level);
-        if ((n < 0) || ((size_t)n >= sizeof(zone))) { return 0U; }
-        n = snprintf(buffer, capacity,
-            "\033[%u;1H\033[2K%s\r\n\033[%u;1H\033[2K%s\r\n"
-            "\033[%u;1H\033[2K%s\r\n\033[%u;1H",
-            VIEW_ROW_DETAIL, detail, VIEW_ROW_PROGRESS, progress_line,
-            VIEW_ROW_SHAKE, zone, VIEW_ROW_CURSOR);
-        return ((n < 0) || ((size_t)n >= capacity)) ? 0U : (size_t)n;
-    }
-
     n = snprintf(detail, sizeof(detail), "SHAKE   [\033[1;32m%.*s\033[2;37m%.*s\033[0m] %u/4",
         (int)shake_level, shake_bars, (int)(4U - shake_level), shake_bars + shake_level,
         (unsigned int)shake_level);
@@ -415,7 +428,7 @@ size_t GameView_FormatLive(const Game *g, char *buffer, size_t capacity)
         "\033[%u;1H\033[2KZONE    [\033[1;33m%s\033[0m]\r\n"
         "\033[%u;1H\033[2KPOINTER [\033[1;36m%s\033[0m]\r\n"
         "\033[%u;1H\033[2K%s\r\n"
-        "\033[%u;1H\033[2KSKILLS  Checks %u/%u | Hits %u | Perfect %u | Cue %s\r\n"
+        "\033[%u;1H\033[2KSKILLS  Checks %u (min %u) | Hits %u | Perfect %u | Cue %s\r\n"
         "\033[%u;1H",
         VIEW_ROW_PROGRESS, progress_line,
         VIEW_ROW_ZONE, zone,

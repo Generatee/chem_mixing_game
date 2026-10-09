@@ -8,12 +8,14 @@
 #define GAME_MAX_STEPS 6U
 #define GAME_SKILL_START_DELAY_MS 700U
 #define GAME_POUR_LIMIT_MS 10000U
+#define GAME_STIR_MIN_CHECKS 3U
 #define GAME_STIR_GOAL_MS 30000U
 #define GAME_STIR_LIMIT_MS 60000U
 #define GAME_HEAT_GOAL_MS 15000U
 #define GAME_HEAT_LIMIT_MS 45000U
 #define GAME_HEAT_PROGRESS_RATE 2U
-#define GAME_TITRATE_LIMIT_MS 90000U
+#define GAME_TITRATE_DROP_CENTI_ML 20U
+#define GAME_TITRATE_DROP_PERIOD_MS 100U
 
 typedef enum {
     GAME_WAIT_START,
@@ -36,7 +38,6 @@ typedef enum {
     GAME_FAIL_HEAT_TIMEOUT,
     GAME_FAIL_TITRATE_EARLY,
     GAME_FAIL_TITRATE_OVER,
-    GAME_FAIL_TITRATE_TIMEOUT,
     GAME_FAIL_CANCEL
 } GameFailure;
 typedef enum {
@@ -49,7 +50,7 @@ typedef enum {
 
 typedef enum { GAME_STEP_POUR, GAME_STEP_STIR, GAME_STEP_HEAT, GAME_STEP_TITRATE } GameStepType;
 typedef enum { GAME_STEP_RUNNING, GAME_STEP_DONE, GAME_STEP_FAILED } GameStepResult;
-typedef enum { GAME_STIR_NORMAL, GAME_STIR_REVERSE, GAME_STIR_NO_CUE, GAME_STIR_DOUBLE } GameStirPattern;
+typedef enum { GAME_STIR_NORMAL, GAME_STIR_REVERSE, GAME_STIR_DOUBLE } GameStirPattern;
 typedef enum { GAME_HEAT_SMOOTH, GAME_HEAT_DART, GAME_HEAT_FAST } GameHeatPattern;
 typedef enum { GAME_INDICATOR_CLEAR, GAME_INDICATOR_LIGHT_PINK, GAME_INDICATOR_DARK_PINK } GameIndicatorColor;
 
@@ -68,10 +69,12 @@ typedef struct {
  */
 typedef struct {
     const char *name;
+    const char *product_name;
+    const char *ingredient_names[2];
+    const char *titrant_name;
     uint32_t target_mg[2];
     GameStep steps[GAME_MAX_STEPS];
     uint8_t step_count;
-    uint16_t success_rgb[3];
 } GameRecipe;
 
 typedef struct { uint32_t rounds; uint32_t successes; uint32_t high_score; } GameStats;
@@ -100,19 +103,20 @@ typedef struct {
     GameStats stats;
     uint32_t rng, last_ms, stage_ms, press_ms, poured_mg[2];
     uint32_t stir_work_ms, stir_decay_remainder, heat_work_ms, heat_penalty_remainder;
+    uint32_t heat_gain_remainder;
     uint32_t check_at_ms, check_start_ms, heat_move_ms, heat_grace_ms;
     uint32_t score, step_scores[GAME_MAX_STEPS], step_targets_mg[GAME_MAX_STEPS];
     uint32_t target_mg[2], step_target_mg, step_poured_mg;
     uint32_t heat_out_zone_ms;
     uint32_t zone_pos_q8, zone_target_q8, pointer_pos_q8, pointer_target_q8;
-    uint32_t titrate_volume_centi_ml, titrate_flow_remainder, titrate_flash_ms;
+    uint32_t titrate_volume_centi_ml, titrate_flash_ms, titrate_drop_elapsed_ms;
     uint32_t titrate_endpoint_centi_ml;
-    uint16_t titrate_ph100, titrate_flow_rate;
+    uint16_t titrate_ph100;
     uint8_t recipe_index, step_index, ingredient, checks_done, step_check_count, vibration_level;
     uint16_t hits, perfects, step_hits, step_perfects, round_checks;
     uint8_t zone_start, zone2_start, zone_width, zone2_width, zone_count, pointer;
     uint8_t double_hit_mask, double_perfect_mask;
-    bool check_active, cue_active, heat_move_active, titrate_armed;
+    bool check_active, cue_active, heat_move_active, titrate_pouring;
     GameIndicatorColor indicator_color;
 } Game;
 
