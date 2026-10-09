@@ -1,17 +1,28 @@
 /* Application rules and recipe runner; this file is independent of STM32. */
 #include "game.h"
+#include <stddef.h>
 
 #define CHECK_CUE_MS 180U
 #define CHECK_SWEEP_MS 2400U
+#define CHECK_ZONE_WIDTH 9U
+/* 13 cells at 25 cells/s leaves at least about 0.5 s after the pointer starts. */
+#define CHECK_REACTION_CELLS 13U
 #define HEAT_GRACE_MS 300U
 #define HEAT_ZONE_WIDTH 9U
 #define HEAT_ZONE_SPEED_PIXELS_PER_SEC 32U
+#define HEAT_FAST_ZONE_WIDTH 11U
+#define HEAT_FAST_ZONE_SPEED_PIXELS_PER_SEC 60U
+#define HEAT_FAST_MOVE_MIN_MS 1100U
+#define HEAT_FAST_MOVE_RANGE_MS 501U
+#define HEAT_FAST_GRACE_MS 500U
 #define HEAT_POINTER_SPEED_PIXELS_PER_SEC 180U
+#define HEAT_DART_GAIN_NUMERATOR 7U
+#define HEAT_DART_GAIN_DENOMINATOR 4U
 #define POSITION_Q8_SCALE 256U
-#define TITRATE_CLOSE_RAW 204U
-#define TITRATE_MAX_RATE_CENTI_ML_PER_SEC 200U
-#define TITRATE_DROP_CENTI_ML 5U
 #define TITRATE_MAX_OVER_DROPS 5U
+#define TITRATE_FLASH_MAX_MS 2400U
+/* Preserve the indicator's one-drop overshoot behavior at shorter endpoints. */
+#define TITRATE_PH_POST_ENDPOINT_REFERENCE_CENTI_ML 2000U
 
 #define STEP_POUR(ingredient_, flow_, target_) \
     { .type = GAME_STEP_POUR, .config.pour = { (ingredient_), (flow_), (target_) } }
@@ -24,28 +35,36 @@
 
 static const GameRecipe recipes[] = {
     {
-        .name = "Azure", .target_mg = {10000U, 5000U},
+        .name = "Azure", .product_name = "Copper(II) sulfate solution",
+        .ingredient_names = {"Distilled water", "Copper(II) sulfate"},
+        .titrant_name = NULL, .target_mg = {10000U, 5000U},
         .steps = { STEP_POUR(0U, 10U, 10000U), STEP_POUR(1U, 10U, 5000U),
                    STEP_STIR(3U, GAME_STIR_NORMAL), STEP_HEAT(GAME_HEAT_SMOOTH) },
-        .step_count = 4U, .success_rgb = {0U, 450U, 1000U}
+        .step_count = 4U
     },
     {
-        .name = "Amber", .target_mg = {15000U, 10000U},
+        .name = "Amber", .product_name = "Glycerol solution",
+        .ingredient_names = {"Distilled water", "Glycerol"},
+        .titrant_name = NULL, .target_mg = {15000U, 10000U},
         .steps = { STEP_POUR(0U, 10U, 15000U), STEP_STIR(3U, GAME_STIR_REVERSE),
                    STEP_POUR(1U, 4U, 10000U), STEP_HEAT(GAME_HEAT_DART) },
-        .step_count = 4U, .success_rgb = {1000U, 300U, 0U}
+        .step_count = 4U
     },
     {
-        .name = "Jade", .target_mg = {5000U, 0U},
-        .steps = { STEP_POUR(0U, 10U, 5000U), STEP_TITRATE(1500U, 2500U),
-                   STEP_STIR(3U, GAME_STIR_NO_CUE) },
-        .step_count = 3U, .success_rgb = {0U, 950U, 240U}
+        .name = "Jade", .product_name = "Sodium chloride solution",
+        .ingredient_names = {"Dilute HCl", NULL},
+        .titrant_name = "NaOH solution", .target_mg = {5000U, 0U},
+        .steps = { STEP_POUR(0U, 10U, 5000U), STEP_TITRATE(600U, 1000U),
+                   STEP_STIR(3U, GAME_STIR_NORMAL) },
+        .step_count = 3U
     },
     {
-        .name = "Violet", .target_mg = {20000U, 0U},
-        .steps = { STEP_POUR(0U, 10U, 20000U), STEP_TITRATE(1500U, 2500U),
+        .name = "Violet", .product_name = "Potassium chloride solution",
+        .ingredient_names = {"Dilute HCl", NULL},
+        .titrant_name = "KOH solution", .target_mg = {20000U, 0U},
+        .steps = { STEP_POUR(0U, 10U, 20000U), STEP_TITRATE(600U, 1000U),
                    STEP_HEAT(GAME_HEAT_FAST), STEP_STIR(3U, GAME_STIR_DOUBLE) },
-        .step_count = 4U, .success_rgb = {700U, 0U, 1000U}
+        .step_count = 4U
     }
 };
 
@@ -120,33 +139,40 @@ static uint32_t random_pour_target(Game *g, uint32_t nominal_mg)
     return (varied == 0ULL) ? 1U : (uint32_t)varied;
 }
 
-static uint8_t random_zone_start(Game *g)
+static uint8_t random_zone_start(Game *g, uint8_t width)
 {
-    const uint32_t max_start = GAME_BAR_WIDTH - HEAT_ZONE_WIDTH;
+    const uint32_t max_start = GAME_BAR_WIDTH - width;
     return (uint8_t)(random_next(g) % (max_start + 1U));
 }
 
 static void schedule_skill_check(Game *g)
 {
+    const GameStep *step = Game_GetCurrentStep(g);
+    uint32_t first_start = (step->config.stir.pattern == GAME_STIR_REVERSE)
+        ? 0U : CHECK_REACTION_CELLS;
+    uint32_t last_start = GAME_BAR_WIDTH - CHECK_ZONE_WIDTH
+        - ((step->config.stir.pattern == GAME_STIR_REVERSE) ? CHECK_REACTION_CELLS : 0U);
+    uint32_t choices = last_start - first_start + 1U;
     g->check_at_ms = g->stage_ms + 1000U + (random_next(g) % 1001U);
-    g->zone_width = HEAT_ZONE_WIDTH;
-    g->zone_start = (uint8_t)(random_next(g) % (GAME_BAR_WIDTH - HEAT_ZONE_WIDTH + 1U));
-    g->zone2_width = HEAT_ZONE_WIDTH;
+    g->zone_width = CHECK_ZONE_WIDTH;
+    g->zone_start = (uint8_t)(first_start + (random_next(g) % choices));
+    g->zone2_width = CHECK_ZONE_WIDTH;
     g->zone2_start = g->zone_start;
     if (g->zone_count > 1U) {
         uint32_t candidate;
         uint32_t attempts = 0U;
         do {
-            candidate = random_next(g) % (GAME_BAR_WIDTH - HEAT_ZONE_WIDTH + 1U);
+            candidate = first_start + (random_next(g) % choices);
             ++attempts;
         } while ((attempts < 100U)
-                 && !((candidate + HEAT_ZONE_WIDTH <= g->zone_start)
-                      || (g->zone_start + HEAT_ZONE_WIDTH <= candidate)));
-        if ((candidate + HEAT_ZONE_WIDTH <= g->zone_start)
-            || (g->zone_start + HEAT_ZONE_WIDTH <= candidate)) {
+                 && !((candidate + CHECK_ZONE_WIDTH <= g->zone_start)
+                      || (g->zone_start + CHECK_ZONE_WIDTH <= candidate)));
+        if ((candidate + CHECK_ZONE_WIDTH <= g->zone_start)
+            || (g->zone_start + CHECK_ZONE_WIDTH <= candidate)) {
             g->zone2_start = (uint8_t)candidate;
         } else {
-            g->zone2_start = (uint8_t)((g->zone_start < 30U) ? 42U : 0U);
+            g->zone2_start = (uint8_t)((g->zone_start <= ((first_start + last_start) / 2U))
+                ? last_start : first_start);
         }
     }
     g->double_hit_mask = 0U;
@@ -158,21 +184,24 @@ static void begin_heat_motion(Game *g)
     const GameStep *step = Game_GetCurrentStep(g);
     uint32_t delay_min = 1000U;
     uint32_t delay_range = 1001U;
-    uint8_t start = random_zone_start(g);
+    uint8_t width = (step->config.heat.pattern == GAME_HEAT_FAST)
+        ? HEAT_FAST_ZONE_WIDTH : HEAT_ZONE_WIDTH;
+    uint8_t start = random_zone_start(g, width);
     if (step->config.heat.pattern == GAME_HEAT_DART) {
         delay_min = 1800U;
         delay_range = 801U;
     } else if (step->config.heat.pattern == GAME_HEAT_FAST) {
-        delay_min = 500U;
-        delay_range = 501U;
+        delay_min = HEAT_FAST_MOVE_MIN_MS;
+        delay_range = HEAT_FAST_MOVE_RANGE_MS;
     }
-    g->zone_width = HEAT_ZONE_WIDTH;
+    g->zone_width = width;
     g->zone_start = start;
     g->zone_pos_q8 = (uint32_t)start * POSITION_Q8_SCALE;
     g->zone_target_q8 = g->zone_pos_q8;
     g->heat_move_active = false;
     g->heat_move_ms = g->stage_ms + delay_min + (random_next(g) % delay_range);
-    g->heat_grace_ms = g->stage_ms + HEAT_GRACE_MS;
+    g->heat_grace_ms = g->stage_ms
+        + ((step->config.heat.pattern == GAME_HEAT_FAST) ? HEAT_FAST_GRACE_MS : HEAT_GRACE_MS);
 }
 
 static void begin_current_step(Game *g)
@@ -189,13 +218,14 @@ static void begin_current_step(Game *g)
     g->step_perfects = 0U;
     g->heat_work_ms = 0U;
     g->heat_penalty_remainder = 0U;
+    g->heat_gain_remainder = 0U;
     g->heat_out_zone_ms = 0U;
     g->titrate_volume_centi_ml = 0U;
-    g->titrate_flow_remainder = 0U;
     g->titrate_flash_ms = 0U;
+    g->titrate_drop_elapsed_ms = 0U;
+    g->titrate_pouring = false;
     g->titrate_ph100 = 100U;
     g->indicator_color = GAME_INDICATOR_CLEAR;
-    g->titrate_armed = false;
 
     switch (step->type) {
     case GAME_STEP_POUR:
@@ -205,8 +235,8 @@ static void begin_current_step(Game *g)
         break;
     case GAME_STEP_STIR:
         g->state = GAME_STIR;
-        g->step_check_count = (step->config.stir.skill_checks == 0U)
-            ? 1U : step->config.stir.skill_checks;
+        g->step_check_count = (step->config.stir.skill_checks < GAME_STIR_MIN_CHECKS)
+            ? GAME_STIR_MIN_CHECKS : step->config.stir.skill_checks;
         g->zone_count = (step->config.stir.pattern == GAME_STIR_DOUBLE) ? 2U : 1U;
         g->stir_work_ms = 0U;
         g->stir_decay_remainder = 0U;
@@ -221,10 +251,17 @@ static void begin_current_step(Game *g)
     case GAME_STEP_TITRATE: {
         uint32_t low = step->config.titrate.endpoint_min_centi_ml;
         uint32_t high = step->config.titrate.endpoint_max_centi_ml;
+        uint32_t first_target;
+        uint32_t last_target;
         g->state = GAME_TITRATE;
         g->step_check_count = 0U;
         if (high < low) { high = low; }
-        g->titrate_endpoint_centi_ml = low + (random_next(g) % (high - low + 1U));
+        /* Whole-mL endpoints remain reachable with the 0.20 mL drip interval. */
+        first_target = (low + 99U) / 100U;
+        last_target = high / 100U;
+        if (last_target < first_target) { last_target = first_target; }
+        g->titrate_endpoint_centi_ml = (first_target
+            + (random_next(g) % (last_target - first_target + 1U))) * 100U;
         break;
     }
     default:
@@ -337,12 +374,6 @@ static GameStepResult update_pour(Game *g, const GameInput *in)
     return GAME_STEP_DONE;
 }
 
-static uint32_t skill_delay_ms(const GameStep *step)
-{
-    return (step->config.stir.pattern == GAME_STIR_NO_CUE) ? 0U
-        : GAME_SKILL_START_DELAY_MS;
-}
-
 static bool skill_zone_hit(const Game *g, uint8_t *zone_number, bool *perfect)
 {
     uint32_t pointer = g->pointer;
@@ -381,14 +412,17 @@ static void record_skill_check(Game *g, bool hit, bool perfect)
     }
     g->check_active = false;
     g->cue_active = false;
-    if (g->checks_done < g->step_check_count) { schedule_skill_check(g); }
+    /* Keep offering checks while stirring continues; the recipe count is
+     * the minimum required to finish, not a cap on opportunities.
+     */
+    schedule_skill_check(g);
 }
 
 static GameStepResult update_stir(Game *g, const GameInput *in, uint32_t dt)
 {
     const GameStep *step = Game_GetCurrentStep(g);
     uint32_t old_stage = g->stage_ms;
-    uint32_t delay = skill_delay_ms(step);
+    uint32_t delay = GAME_SKILL_START_DELAY_MS;
     g->stage_ms = limited_add(g->stage_ms, dt, GAME_STIR_LIMIT_MS);
     dt = g->stage_ms - old_stage;
     g->vibration_level = (in->vibration_level > 4U) ? 4U : in->vibration_level;
@@ -405,8 +439,9 @@ static GameStepResult update_stir(Game *g, const GameInput *in, uint32_t dt)
         g->stir_work_ms = (g->stir_work_ms > loss) ? g->stir_work_ms - loss : 0U;
     }
 
-    if ((!g->check_active) && (g->checks_done < g->step_check_count)
-        && (g->stage_ms >= g->check_at_ms)) {
+    if ((!g->check_active) && (g->stage_ms >= g->check_at_ms)
+        && !((g->stir_work_ms >= GAME_STIR_GOAL_MS)
+             && (g->checks_done >= g->step_check_count))) {
         g->check_active = true;
         g->check_start_ms = g->stage_ms;
         g->double_hit_mask = 0U;
@@ -421,8 +456,7 @@ static GameStepResult update_stir(Game *g, const GameInput *in, uint32_t dt)
             : ((sweep_age * GAME_BAR_WIDTH) / CHECK_SWEEP_MS);
         bool reverse = (step->config.stir.pattern == GAME_STIR_REVERSE);
         g->pointer = (uint8_t)(reverse ? (GAME_BAR_WIDTH - 1U - forward) : forward);
-        g->cue_active = (step->config.stir.pattern != GAME_STIR_NO_CUE)
-            && (age < CHECK_CUE_MS);
+        g->cue_active = (age < CHECK_CUE_MS);
 
         if (expired) {
             bool double_hit = (g->zone_count > 1U) && (g->double_hit_mask == 3U);
@@ -451,13 +485,13 @@ static GameStepResult update_stir(Game *g, const GameInput *in, uint32_t dt)
     }
 
     if ((g->stir_work_ms >= GAME_STIR_GOAL_MS)
-        && (g->checks_done >= g->step_check_count)) {
+        && (g->checks_done >= g->step_check_count) && !g->check_active) {
         if (g->step_hits == 0U) {
             g->step_failure = GAME_FAIL_STIR;
             return GAME_STEP_FAILED;
         }
-        g->score = ((uint32_t)g->step_hits * 700U) / g->step_check_count
-            + ((uint32_t)g->step_perfects * 300U) / g->step_check_count;
+        g->score = ((uint32_t)g->step_hits * 700U) / g->checks_done
+            + ((uint32_t)g->step_perfects * 300U) / g->checks_done;
         return GAME_STEP_DONE;
     }
     if (g->stage_ms >= GAME_STIR_LIMIT_MS) {
@@ -472,8 +506,8 @@ static void schedule_heat_zone(Game *g)
     const GameStep *step = Game_GetCurrentStep(g);
     uint32_t delay_min = 1000U;
     uint32_t delay_range = 1001U;
-    uint8_t next = random_zone_start(g);
-    uint8_t max_start = (uint8_t)(GAME_BAR_WIDTH - HEAT_ZONE_WIDTH);
+    uint8_t next = random_zone_start(g, g->zone_width);
+    uint8_t max_start = (uint8_t)(GAME_BAR_WIDTH - g->zone_width);
     if (next == (uint8_t)(g->zone_target_q8 / POSITION_Q8_SCALE)) {
         next = (next >= max_start) ? 0U : (uint8_t)(next + 1U);
     }
@@ -482,11 +516,12 @@ static void schedule_heat_zone(Game *g)
         delay_min = 1800U;
         delay_range = 801U;
     } else if (step->config.heat.pattern == GAME_HEAT_FAST) {
-        delay_min = 500U;
-        delay_range = 501U;
+        delay_min = HEAT_FAST_MOVE_MIN_MS;
+        delay_range = HEAT_FAST_MOVE_RANGE_MS;
     }
     g->heat_move_ms = g->stage_ms + delay_min + (random_next(g) % delay_range);
-    g->heat_grace_ms = g->stage_ms + HEAT_GRACE_MS;
+    g->heat_grace_ms = g->stage_ms
+        + ((step->config.heat.pattern == GAME_HEAT_FAST) ? HEAT_FAST_GRACE_MS : HEAT_GRACE_MS);
     g->heat_move_active = true;
 }
 
@@ -494,10 +529,12 @@ static void update_heat_zone_position(Game *g, uint32_t dt)
 {
     const GameStep *step = Game_GetCurrentStep(g);
     uint32_t speed = HEAT_ZONE_SPEED_PIXELS_PER_SEC;
-    uint32_t max_start = GAME_BAR_WIDTH - HEAT_ZONE_WIDTH;
+    uint32_t max_start = GAME_BAR_WIDTH - g->zone_width;
     uint32_t position;
     if (step->config.heat.pattern == GAME_HEAT_DART) { speed = 240U; }
-    else if (step->config.heat.pattern == GAME_HEAT_FAST) { speed = 96U; }
+    else if (step->config.heat.pattern == GAME_HEAT_FAST) {
+        speed = HEAT_FAST_ZONE_SPEED_PIXELS_PER_SEC;
+    }
     if (g->heat_move_active) {
         g->zone_pos_q8 = approach_u32(g->zone_pos_q8, g->zone_target_q8,
                                       position_step_q8(speed, dt));
@@ -534,6 +571,7 @@ static bool pointer_in_heat_zone(const Game *g)
 
 static GameStepResult update_heat(Game *g, const GameInput *in, uint32_t dt)
 {
+    const GameStep *step = Game_GetCurrentStep(g);
     uint32_t old_stage = g->stage_ms;
     uint32_t speed_score;
     g->stage_ms = limited_add(g->stage_ms, dt, GAME_HEAT_LIMIT_MS);
@@ -542,8 +580,15 @@ static GameStepResult update_heat(Game *g, const GameInput *in, uint32_t dt)
     update_heat_pointer(g, in, dt);
 
     if (in->adc_valid && pointer_in_heat_zone(g)) {
-        g->heat_work_ms = limited_add(g->heat_work_ms,
-            dt * GAME_HEAT_PROGRESS_RATE, GAME_HEAT_GOAL_MS);
+        uint32_t gain = dt * GAME_HEAT_PROGRESS_RATE;
+        if (step->config.heat.pattern == GAME_HEAT_DART) {
+            /* Carry fractional work across samples so DART gains exactly
+             * 1.75 units/ms even when sample intervals vary. */
+            uint32_t scaled = dt * HEAT_DART_GAIN_NUMERATOR + g->heat_gain_remainder;
+            gain = scaled / HEAT_DART_GAIN_DENOMINATOR;
+            g->heat_gain_remainder = scaled % HEAT_DART_GAIN_DENOMINATOR;
+        }
+        g->heat_work_ms = limited_add(g->heat_work_ms, gain, GAME_HEAT_GOAL_MS);
         g->heat_out_zone_ms = 0U;
     } else {
         g->heat_out_zone_ms = limited_add(g->heat_out_zone_ms, dt, UINT32_MAX);
@@ -570,14 +615,6 @@ static GameStepResult update_heat(Game *g, const GameInput *in, uint32_t dt)
     return GAME_STEP_RUNNING;
 }
 
-static uint32_t titrate_rate_from_adc(uint16_t adc)
-{
-    uint32_t raw = (adc > 4095U) ? 4095U : (uint32_t)adc;
-    if (raw <= TITRATE_CLOSE_RAW) { return 0U; }
-    return ((raw - TITRATE_CLOSE_RAW) * TITRATE_MAX_RATE_CENTI_ML_PER_SEC)
-        / (4095U - TITRATE_CLOSE_RAW);
-}
-
 static void titrate_add_volume(Game *g, uint32_t delta_centi_ml)
 {
     uint32_t before = g->titrate_volume_centi_ml;
@@ -591,42 +628,41 @@ static void titrate_add_volume(Game *g, uint32_t delta_centi_ml)
             : (g->titrate_endpoint_centi_ml - after);
         uint32_t distance_bp = (uint32_t)(((uint64_t)difference * 10000ULL)
             / g->titrate_endpoint_centi_ml);
-        if (distance_bp <= 500U) {
-            uint32_t remaining = 500U - distance_bp;
-            g->titrate_flash_ms = 120U + ((remaining * 3U) / 2U);
+        if (distance_bp <= 1000U) {
+            uint32_t remaining = 1000U - distance_bp;
+            g->titrate_flash_ms = 600U + ((remaining * 1800U) / 1000U);
         }
     }
 }
 
 static GameStepResult update_titrate(Game *g, const GameInput *in, uint32_t dt)
 {
-    uint32_t old_stage = g->stage_ms;
-    uint32_t rate = 0U;
-    uint64_t scaled;
-    g->stage_ms = limited_add(g->stage_ms, dt, GAME_TITRATE_LIMIT_MS);
-    dt = g->stage_ms - old_stage;
     g->vibration_level = (in->vibration_level > 4U) ? 4U : in->vibration_level;
 
     if (g->titrate_flash_ms > 0U) {
-        uint32_t shake_factor = 1U + ((uint32_t)g->vibration_level * 4U);
+        uint32_t shake_factor = 1U + (uint32_t)g->vibration_level;
         uint64_t decay = (uint64_t)dt * (uint64_t)shake_factor;
         g->titrate_flash_ms = (decay >= (uint64_t)g->titrate_flash_ms)
             ? 0U : (g->titrate_flash_ms - (uint32_t)decay);
     }
 
-    if (in->adc_valid) {
-        uint32_t raw = (in->adc > 4095U) ? 4095U : (uint32_t)in->adc;
-        if (raw <= TITRATE_CLOSE_RAW) { g->titrate_armed = true; }
-        if (g->titrate_armed) { rate = titrate_rate_from_adc(in->adc); }
+    /* Count complete drip intervals while PB3 is held. The release sample
+     * includes its final elapsed interval, then stops flow immediately.
+     */
+    if (button_event(in, GAME_BUTTON_ID_POUR, GAME_BUTTON_PRESS)) {
+        g->titrate_pouring = true;
+        g->titrate_drop_elapsed_ms = 0U;
+    } else if (g->titrate_pouring && (dt > 0U)) {
+        uint32_t elapsed = g->titrate_drop_elapsed_ms + dt;
+        uint32_t drops = elapsed / GAME_TITRATE_DROP_PERIOD_MS;
+        g->titrate_drop_elapsed_ms = elapsed % GAME_TITRATE_DROP_PERIOD_MS;
+        if (drops > 0U) {
+            titrate_add_volume(g, drops * GAME_TITRATE_DROP_CENTI_ML);
+        }
     }
-    g->titrate_flow_rate = (uint16_t)rate;
-    if (g->titrate_armed && (rate > 0U) && (dt > 0U)) {
-        scaled = (uint64_t)rate * (uint64_t)dt + (uint64_t)g->titrate_flow_remainder;
-        titrate_add_volume(g, (uint32_t)(scaled / 1000ULL));
-        g->titrate_flow_remainder = (uint32_t)(scaled % 1000ULL);
-    }
-    if (button_event(in, GAME_BUTTON_ID_POUR, GAME_BUTTON_PRESS) && g->titrate_armed) {
-        titrate_add_volume(g, TITRATE_DROP_CENTI_ML);
+    if (button_event(in, GAME_BUTTON_ID_POUR, GAME_BUTTON_RELEASE)) {
+        g->titrate_pouring = false;
+        g->titrate_drop_elapsed_ms = 0U;
     }
     g->titrate_ph100 = Game_TitratePh100(g->titrate_volume_centi_ml,
                                          g->titrate_endpoint_centi_ml);
@@ -634,7 +670,8 @@ static GameStepResult update_titrate(Game *g, const GameInput *in, uint32_t dt)
 
     if (g->titrate_volume_centi_ml > g->titrate_endpoint_centi_ml) {
         uint32_t over = g->titrate_volume_centi_ml - g->titrate_endpoint_centi_ml;
-        uint32_t drops = (over + TITRATE_DROP_CENTI_ML - 1U) / TITRATE_DROP_CENTI_ML;
+        uint32_t drops = (over + GAME_TITRATE_DROP_CENTI_ML - 1U)
+            / GAME_TITRATE_DROP_CENTI_ML;
         if (drops > TITRATE_MAX_OVER_DROPS) {
             g->step_failure = GAME_FAIL_TITRATE_OVER;
             return GAME_STEP_FAILED;
@@ -644,28 +681,21 @@ static GameStepResult update_titrate(Game *g, const GameInput *in, uint32_t dt)
         uint32_t over;
         uint32_t drops;
         uint32_t base_score;
-        uint32_t time_bonus;
         if (g->titrate_volume_centi_ml < g->titrate_endpoint_centi_ml) {
             g->step_failure = GAME_FAIL_TITRATE_EARLY;
             return GAME_STEP_FAILED;
         }
         over = g->titrate_volume_centi_ml - g->titrate_endpoint_centi_ml;
         drops = (over == 0U) ? 0U
-            : (over + TITRATE_DROP_CENTI_ML - 1U) / TITRATE_DROP_CENTI_ML;
+            : (over + GAME_TITRATE_DROP_CENTI_ML - 1U)
+                / GAME_TITRATE_DROP_CENTI_ML;
         if (drops > TITRATE_MAX_OVER_DROPS) {
             g->step_failure = GAME_FAIL_TITRATE_OVER;
             return GAME_STEP_FAILED;
         }
         base_score = (drops <= 1U) ? 1000U : 1000U - ((drops - 1U) * 120U);
-        time_bonus = ((GAME_TITRATE_LIMIT_MS - g->stage_ms) * 100U)
-            / GAME_TITRATE_LIMIT_MS;
-        g->score = base_score + time_bonus;
-        if (g->score > 1000U) { g->score = 1000U; }
+        g->score = base_score;
         return GAME_STEP_DONE;
-    }
-    if (g->stage_ms >= GAME_TITRATE_LIMIT_MS) {
-        g->step_failure = GAME_FAIL_TITRATE_TIMEOUT;
-        return GAME_STEP_FAILED;
     }
     return GAME_STEP_RUNNING;
 }
@@ -723,14 +753,10 @@ uint32_t Game_ProgressPercent(const Game *g)
         result = 100U;
     } else if (g->state == GAME_STIR) {
         result = (g->stir_work_ms * 100U) / GAME_STIR_GOAL_MS;
-        if ((result == 100U) && (g->checks_done < g->step_check_count)) { result = 99U; }
+        if ((result == 100U)
+            && ((g->checks_done < g->step_check_count) || g->check_active)) { result = 99U; }
     } else if (g->state == GAME_HEAT) {
         result = (g->heat_work_ms * 100U) / GAME_HEAT_GOAL_MS;
-    } else if (g->state == GAME_TITRATE) {
-        result = (g->titrate_endpoint_centi_ml == 0U) ? 0U
-            : (uint32_t)(((uint64_t)g->titrate_volume_centi_ml * 100ULL)
-                / g->titrate_endpoint_centi_ml);
-        if (result > 100U) { result = 100U; }
     }
     return result;
 }
@@ -747,12 +773,19 @@ uint16_t Game_TitratePh100(uint32_t volume_centi_ml, uint32_t endpoint_centi_ml)
     };
     static const uint16_t ph100[20] = {
         100U, 105U, 112U, 130U, 160U, 200U, 230U, 280U, 310U, 340U,
-        700U, 1060U, 1090U, 1120U, 1170U, 1200U, 1240U, 1270U, 1300U, 1320U
+        700U, 840U, 930U, 1030U, 1120U, 1180U, 1240U, 1270U, 1300U, 1320U
     };
     uint64_t ratio;
     uint32_t i;
     if (endpoint_centi_ml == 0U) { return ph100[19]; }
-    ratio = ((uint64_t)volume_centi_ml * 10000ULL) / endpoint_centi_ml;
+    if (volume_centi_ml <= endpoint_centi_ml) {
+        ratio = ((uint64_t)volume_centi_ml * 10000ULL) / endpoint_centi_ml;
+    } else {
+        /* The pre-endpoint curve follows the randomized target; after it,
+         * scale by absolute excess so one 0.20 mL drop stays light pink. */
+        ratio = 10000ULL + (((uint64_t)(volume_centi_ml - endpoint_centi_ml) * 10000ULL)
+            / TITRATE_PH_POST_ENDPOINT_REFERENCE_CENTI_ML);
+    }
     if (ratio >= ratio_bp[19]) { return ph100[19]; }
     for (i = 1U; i < 20U; ++i) {
         if (ratio <= ratio_bp[i]) {
@@ -780,47 +813,21 @@ void Game_GetOutput(const Game *g, GameOutput *output)
     output->red = 0U;
     output->green = 0U;
     output->blue = 0U;
-    if (g->state == GAME_RESULT) {
-        if (g->failure != GAME_FAIL_NONE) {
-            output->red = 1000U;
-        } else {
-            const GameRecipe *recipe = Game_GetRecipe(g);
-            output->red = recipe->success_rgb[0];
-            output->green = recipe->success_rgb[1];
-            output->blue = recipe->success_rgb[2];
-        }
-        return;
-    }
-    if ((g->state == GAME_WAIT_RELEASE) || (g->state == GAME_POUR_READY)
-        || (g->state == GAME_POURING)) {
-        uint64_t total = (uint64_t)g->poured_mg[0] + (uint64_t)g->poured_mg[1];
-        if (g->state == GAME_POURING) { total += (uint64_t)g->step_poured_mg; }
-        if (total > 0ULL) {
-            uint64_t amount_a = (uint64_t)g->poured_mg[0];
-            uint64_t amount_b = (uint64_t)g->poured_mg[1];
-            if ((g->state == GAME_POURING) && (g->ingredient == 0U)) { amount_a += g->step_poured_mg; }
-            if ((g->state == GAME_POURING) && (g->ingredient == 1U)) { amount_b += g->step_poured_mg; }
-            total = amount_a + amount_b;
-            output->red = (uint16_t)((amount_b * 1000ULL) / total);
-            output->green = 250U;
-            output->blue = (uint16_t)((amount_a * 1000ULL) / total);
-        }
-    } else if (g->state == GAME_TITRATE) {
-        GameIndicatorColor color = g->indicator_color;
-        if (g->titrate_flash_ms > 0U) {
-            color = (g->titrate_volume_centi_ml >= g->titrate_endpoint_centi_ml)
-                ? GAME_INDICATOR_DARK_PINK : GAME_INDICATOR_LIGHT_PINK;
-        }
-        if (color == GAME_INDICATOR_LIGHT_PINK) {
-            output->red = 1000U; output->green = 220U; output->blue = 400U;
-        } else if (color == GAME_INDICATOR_DARK_PINK) {
+    /* The RGB module is an indicator for TITRATE only. Board LEDs report
+     * playing, cue, success, and failure in every other state. */
+    if (g->state == GAME_TITRATE) {
+        uint32_t flash = (g->titrate_flash_ms * 1000U) / TITRATE_FLASH_MAX_MS;
+        if (g->indicator_color == GAME_INDICATOR_LIGHT_PINK) {
+            output->red = 180U; output->green = 20U; output->blue = 50U;
+        } else if (g->indicator_color == GAME_INDICATOR_DARK_PINK) {
             output->red = 1000U; output->green = 40U; output->blue = 260U;
         }
-    } else if ((g->state == GAME_HEAT) && (g->heat_out_zone_ms >= 2000U)) {
-        uint32_t intensity = g->heat_out_zone_ms / 10U;
-        if (intensity > 1000U) { intensity = 1000U; }
-        output->red = 1000U;
-        output->green = (uint16_t)(intensity / 3U);
+        /* Shake shortens the transient pink flash. Permanent overshoot color
+         * remains, so the LED also warns when more mixing cannot recover it.
+         */
+        if (output->red < flash) { output->red = (uint16_t)flash; }
+        if (output->green < flash / 5U) { output->green = (uint16_t)(flash / 5U); }
+        if (output->blue < flash / 3U) { output->blue = (uint16_t)(flash / 3U); }
     }
 }
 
@@ -835,7 +842,6 @@ const char *Game_FailureText(GameFailure failure)
     case GAME_FAIL_HEAT_TIMEOUT: return "FAIL: heating time limit";
     case GAME_FAIL_TITRATE_EARLY: return "FAIL: endpoint not reached";
     case GAME_FAIL_TITRATE_OVER: return "FAIL: titrant over endpoint";
-    case GAME_FAIL_TITRATE_TIMEOUT: return "FAIL: titration time limit";
     case GAME_FAIL_CANCEL: return "FAIL: round cancelled";
     default: return "Unknown result";
     }
