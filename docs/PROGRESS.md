@@ -1,6 +1,6 @@
 # ความคืบหน้าโครงงาน Chemical Mixing Challenge
 
-วันที่ 1 ตุลาคม 2026 — ระยะ: recipe runner, รูปแบบขั้น, TITRATE และ RGB PWM
+อัปเดต 8 ตุลาคม 2026 — ระยะ: recipe runner, รูปแบบขั้น, TITRATE แบบกดค้าง และ RGB PWM
 
 ## ข้อความสำหรับรายงานอาจารย์
 
@@ -11,15 +11,16 @@
 | ส่วน | ความคืบหน้า |
 |---|---|
 | Recipe runner | `Game_Update()` dispatch ขั้นปัจจุบันผ่าน `switch`; handler คืน RUNNING/DONE/FAILED; รองรับสูงสุด 6 ขั้นและ step type ซ้ำในสูตรเดียว |
-| สูตร | Azure: POUR A → POUR B → STIR NORMAL → HEAT SMOOTH; Amber: POUR A → STIR REVERSE → POUR B หนืด → HEAT DART; Jade: POUR A → TITRATE → STIR NO CUE; Violet: POUR A → TITRATE → HEAT FAST → STIR DOUBLE |
+| สูตร | Azure: POUR A → POUR B → STIR NORMAL → HEAT SMOOTH; Amber: POUR A → STIR REVERSE → POUR B หนืด → HEAT DART; Jade: POUR A → TITRATE → STIR NORMAL; Violet: POUR A → TITRATE → HEAT FAST → STIR DOUBLE |
+| ชื่อสาร | คงรหัสสูตรเดิม แต่หน้าจอระบุ Azure = สารละลายคอปเปอร์(II)ซัลเฟต (A น้ำ, B คอปเปอร์(II)ซัลเฟต), Amber = สารละลายกลีเซอรอล (A น้ำ, B กลีเซอรอล), Jade = สารละลาย NaCl (A HCl, titrant NaOH), Violet = สารละลาย KCl (A HCl, titrant KOH); ไม่เปลี่ยนค่าหรือขั้นเกม |
 | POUR | แต่ละ step กำหนดสาร, flow mg/ms และ target nominal; สุ่ม target ±20%; flow สารหนืด 4 mg/ms; แถบ Phase 1 แสดง `#` และ marker เป้าหมาย `|` |
-| STIR | NORMAL, REVERSE, NO CUE และ DOUBLE; DOUBLE ต้องกดโดนสองโซนใน sweep เดียว; shock sensor PC2 ยังเป็นอินพุตจำลองการคน; NO CUE ปิด buzzer และ LED เหลือง |
-| HEAT | SMOOTH แบบเดิม, DART หยุดแล้วพุ่งย้าย zone, FAST เพิ่มความเร็ว/ความถี่การเปลี่ยนเป้าหมาย; potentiometer ยังควบคุม pointer แบบ smooth และกลับทิศตามการติดตั้งเดิม |
-| TITRATE | ใช้ centi-mL, endpoint สุ่มในช่วงสูตร; ต้องปิด stopcock ด้วย pot ก่อน; pot ไหลสูงสุด 200 หน่วย 0.01 mL/s; POUR เติมหนึ่งหยด 0.05 mL; SKILL ยืนยัน; shock ลดเวลาสีวาบ; fail เมื่อยืนยันก่อน endpoint, เกิน 5 หยด หรือ timeout 90 s |
-| pH/indicator | ตาราง titration 20 จุดพร้อม integer interpolation; `Game_TitratePh100()` และ `Game_TitrateIndicatorForPh100()` เป็น pure functions; แบ่งใส/ชมพูอ่อน/ชมพูเข้มและจำลอง transient pink flash |
+| STIR | NORMAL, REVERSE และ DOUBLE ทุกแบบมี buzzer/LED เหลืองเตือนก่อน skill check; DOUBLE ต้องกดโดนสองโซนใน sweep เดียวและโซนแรกหายทันทีเมื่อกดโดน; เว้น zone 13 ช่องจากฝั่งเริ่ม pointer (NORMAL เว้นซ้าย, REVERSE เว้นขวา); มี skill checks ขั้นต่ำ 3 ครั้งและสุ่มต่อขณะ progress ยังไม่เต็ม; คะแนนหารด้วยจำนวน check ที่เกิดจริง; shock sensor PC2 เป็นอินพุตจำลองการคน |
+| HEAT | SMOOTH แบบเดิม, DART หยุดแล้วพุ่งย้าย zone และลด progress ใน zone จาก 2 เป็น 1.75 หน่วย/ms; FAST จูนเป็น 60 ช่อง/s, เปลี่ยนเป้าหมายทุก 1.1–1.6 s, zone กว้าง 11 ช่อง และผ่อนผัน 0.5 s; potentiometer ยังควบคุม pointer แบบ smooth และกลับทิศตามการติดตั้งเดิม |
+| TITRATE | ใช้ centi-mL; endpoint สุ่มเป็นจำนวนเต็ม 6–10 mL ใช้เวลากดค้างประมาณ 3–5 s; PB3 POUR เติมสารจำลอง 0.20 mL ทุก 100 ms และหยุดเมื่อปล่อย; PB4 SKILL ยืนยัน; shock เร่งให้สีวาบบน RGB หรี่ลง; ไม่ใช้ pot ในขั้นนี้; ไม่มีเวลาจำกัด; fail เมื่อยืนยันก่อน endpoint หรือเกิน 5 หยดหลัง endpoint |
+| pH/indicator | ตาราง titration 20 จุดพร้อม integer interpolation; `Game_TitratePh100()` และ `Game_TitrateIndicatorForPh100()` เป็น pure functions; แบ่งใส/ชมพูอ่อน/ชมพูเข้มและจำลอง transient pink flash; หลัง endpoint ใช้สเกลปริมาตรส่วนเกินคงที่เพื่อให้เกินหนึ่งหยดยังเป็นชมพูอ่อนและเขย่าแล้วสีวาบจางได้ |
 | Scoring | ทุกขั้นเก็บ 0–1000; คะแนนรอบสำเร็จเป็นค่าเฉลี่ยคะแนนขั้น; รอบ fail/cancel ได้ 0; high score/stats เก็บขณะยังจ่ายไฟ |
-| UI/UART | Dashboard วาด checklist สูตร; main redraw เมื่อ state หรือ step เปลี่ยน; live frame สำหรับ POUR/STIR/HEAT/TITRATE ไม่เกิน 483 bytes ตาม assertions ใน host tests; TITRATE แสดง burette, valve และ ANSI truecolor swatch |
-| RGB output | Application ส่ง `GameOutput` ให้ main; driver ใช้ TIM3_CH1/2/3 บน PC6/7/8, AF2, ประมาณ 1 kHz, duty 0–1000; TIM2 ยังเป็นฐานเวลาเดิม; default macro เป็น common cathode และรองรับ common anode |
+| UI/UART | Dashboard วาด checklist สูตร; main redraw เมื่อ state หรือ step เปลี่ยน; live frame สำหรับ POUR/STIR/HEAT/TITRATE ไม่เกิน 483 bytes ตาม assertions ใน host tests; TITRATE ซ่อนปริมาตร/เป้าหมาย/progress และแสดงเพียงคำสั่งกับระดับการเขย่าเพื่อให้ใช้ RGB LED ตัดสิน |
+| RGB output | RGB แสดงสีเฉพาะ TITRATE; state อื่นและผลลัพธ์ดับทั้งหมด โดย LED บนบอร์ดแสดงสถานะการเล่น/cue/สำเร็จ/แพ้; Application ส่ง `GameOutput` ให้ main; driver ใช้ TIM3_CH1/2/3 บน PC6/7/8, AF2, ประมาณ 1 kHz, duty 0–1000; TIM2 ยังเป็นฐานเวลาเดิม; default macro เป็น common cathode และรองรับ common anode |
 | Existing hardware | ปุ่ม PA10/PB3/PB4/PB5 ใช้ EXTI; LEDs PA5/PA6/PA7/PB6; potentiometer PA4/ADC interrupt; shock PC2/EXTI; buzzer PC3; UART2 PA2/PA3 interrupt |
 
 ## Pin map เพิ่ม RGB
@@ -38,19 +39,19 @@ Pin map นี้อิงตาราง ST morpho connector ของ NUCLEO-F
 
 ## หลักฐานการตรวจสอบ
 
-- `make test` ผ่าน: เล่นจบครบ Azure/Amber/Jade/Violet, เช็คค่าเฉลี่ยคะแนน, target POUR สุ่มในช่วง ±20%, STIR/HEAT variants, CANCEL ทุกขั้น, TITRATE ถึง endpoint/เกินหนึ่งหยด/เกินหกหยด/ยืนยันก่อนถึง/เริ่มโดยวาล์วเปิด, monotonic/ชันรอบ endpoint, RGB output semantics และ truecolor UI
+- `make test` ผ่าน: เล่นจบครบ Azure/Amber/Jade/Violet, เช็คค่าเฉลี่ยคะแนน, target POUR สุ่มในช่วง ±20%, STIR ขั้นต่ำ 3 checks และ check ครั้งที่ 4 พร้อมคะแนนตามจำนวนจริง รวม zone ของ NORMAL/REVERSE ที่ไม่ชิดฝั่งเริ่ม pointer, HEAT FAST ที่ตาม zone ช้า 200 ms ใน 16 รอบสุ่ม, CANCEL ทุกขั้น, TITRATE กดค้างถึง endpoint/เกินหนึ่งหยด/เกินหกหยด/ยืนยันก่อนถึง/พักนานเกิน 90 วินาที/ADC ไม่เติมปริมาตร/เขย่าช่วยให้ RGB จาง, monotonic/ชันรอบ endpoint และ UI ที่ไม่เผย progress
 - ตรวจ UART live frames สำหรับ POUR/STIR/HEAT/TITRATE ให้อยู่ภายใน 483 bytes
-- ARM GCC cross-compile/link ผ่าน STM32CubeIDE Debug build: `.text` 27,364 B, `.data` 80 B, `.bss` 7,808 B
+- ARM GCC cross-compile/link ผ่าน STM32CubeIDE Debug build หลังปรับ TITRATE เป็นแบบกดค้าง
 - Host tests ทดสอบ logic/UI ไม่ได้จำลอง timing jitter, current draw, RGB polarity, UART terminal จริง หรือ response ของ sensor บนบอร์ด
 - ยังไม่ได้ flash และตรวจการทำงานจริง; ยังไม่มีหลักฐานยืนยันการชนกับ shield ทางกายภาพ
 
 ## ค่าจำลองที่ตั้งไว้
 
 - Pour timeout 10 s ต่อ step; target ผิดเกิน 50% ถือว่า fail
-- Stir ต้องสะสม progress 30 s และทำ skill checks ให้ครบ; มี timeout 60 s; การสั่นสะสมงาน, ช่วงเงียบลดช้า
+- Stir ต้องสะสม progress 30 s และทำ skill checks อย่างน้อย 3 ครั้ง; ยังสุ่ม check ต่อระหว่าง progress ไม่เต็ม; มี timeout 60 s; การสั่นสะสมงาน, ช่วงเงียบลดช้า
 - Heat progress เพิ่ม 2 เท่าขณะ pointer อยู่ใน zone; ผ่อนผัน 300 ms หลัง zone ย้าย; timeout 45 s
-- Titrate: endpoint ช่วง 15–25 mL, วาล์วสูงสุด 2 mL/s, หนึ่งหยด 0.05 mL, เกิน 5 หยด fail, timeout 90 s; เป็นค่าตั้งต้นสำหรับทดสอบและปรับความยากภายหลัง
-- คะแนนต่อ step เป็น provisional game balance ไม่ใช่เกณฑ์วัดทางเคมี; ใส่โบนัสเวลาใน TITRATE/HEAT ตาม implementation
+- Titrate: endpoint 6–10 mL แบบไม่เปิดเผย, PB3 กดค้างเพิ่ม 0.20 mL ทุก 100 ms, เกิน 5 หยด fail, ไม่จำกัดเวลา; ลดปริมาตรจุดยุติให้ช่วงกดค้างสั้นลงโดยไม่เปลี่ยนอัตราหยด
+- คะแนนต่อ step เป็น provisional game balance ไม่ใช่เกณฑ์วัดทางเคมี; TITRATE คิดจากความแม่นยำโดยไม่ใช้เวลา ส่วน HEAT ยังมีโบนัสเวลา
 
 ## ขั้นตอนถัดไปบนบอร์ดจริง
 
